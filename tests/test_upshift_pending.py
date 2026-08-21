@@ -30,6 +30,41 @@ def test_upshift_pending_blocks_repeat(make_logic, out, clock):
     assert len(ups) == 1
 
 
+def test_confirmed_upshift_does_not_carry_pending_timeout_into_next_gear(make_logic, out, clock):
+    tcu = make_logic("RACE")
+    tcu._config.set("feat_crossover_upshift", False)
+    tcu._turbo_lag_block_upshift = lambda _td: False
+    td = make_telemetry(
+        gear=1,
+        current_rpm=7900,
+        engine_max_rpm=8000.0,
+        speed_ms=70.0 / 3.6,
+        accel_raw=255,
+        brake_raw=0,
+    )
+    tcu._prev_gear = td.gear
+    sent_at = clock.now
+
+    assert tcu._shift_up(td, 300, "UPSHIFT")
+    pending_until = tcu._pending_upshift_until
+    assert pending_until == sent_at + 1.2
+    assert tcu._no_upshift_until == sent_at + 0.8
+
+    clock.now += 0.05
+    out.now = clock.now
+    td.gear = 2
+    tcu.process(td)
+    assert tcu._pending_upshift_from is None
+
+    clock.now = sent_at + 0.81
+    out.now = clock.now
+    tcu.process(td)
+
+    ups = [shift for shift in out.shifts if shift[0] == "UP"]
+    assert len(ups) == 2
+    assert tcu._pending_upshift_from == 2
+
+
 def test_failed_upshift_caps_top_gear(make_logic, out, clock):
     tcu = make_logic("COMFORT")
     td = make_telemetry(

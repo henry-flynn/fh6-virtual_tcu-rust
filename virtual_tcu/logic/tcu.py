@@ -115,6 +115,9 @@ class TCULogic:
         self._last_downshift_time = 0.0
         self._last_packet_time = 0.0
         self._prev_gear = -1
+        self._rpm_rate_gear = -1
+        self._rpm_rate_last = 0.0
+        self._rpm_rate_ema = 0.0
         self._we_shifted = False
         self._pending_upshift_from: int | None = None
         self._pending_upshift_until = 0.0
@@ -355,6 +358,7 @@ class TCULogic:
             self._max_gear_seen.pop(ck, None)
             self._gear_plateau_s.pop(ck, None)
             self._racing_transmission.pop(ck, None)
+            self._reset_rpm_rise_rate()
             # Persisted: strip the relearned blocks (incl. rev limiter) so they
             # don't reload; keep the rest of the profile (metadata).
             profile = self._profiles.get(ck)
@@ -511,6 +515,53 @@ class TCULogic:
         self._upshift_cap_by_key[ck] = 10
         self._upshift_cap_set_at.pop(ck, None)
 
+    def _reset_rpm_rise_rate(self) -> None:
+        self._rpm_rate_gear = -1
+        self._rpm_rate_last = 0.0
+        self._rpm_rate_ema = 0.0
+
+    def _update_rpm_rise_rate(self, td: Telemetry, dt: float) -> None:
+        """Track a smoothed positive RPM slope for pre-limiter prediction."""
+        invalid = (
+            td.gear < 1
+            or td.gear > 10
+            or td.is_shifting
+            or td.throttle < 0.45
+            or td.brake > 0.05
+            or td.rear_slip > 0.8
+            or td.front_slip > 0.8
+            or (self._config.get("feat_airtime_lock") and self._airtime.is_airborne)
+        )
+        if invalid:
+            self._reset_rpm_rise_rate()
+            return
+
+        if self._rpm_rate_gear != td.gear or self._rpm_rate_last <= 0.0:
+            self._rpm_rate_gear = td.gear
+            self._rpm_rate_last = td.current_rpm
+            self._rpm_rate_ema = 0.0
+            return
+
+        raw_rate = max(0.0, (td.current_rpm - self._rpm_rate_last) / max(dt, 0.001))
+        raw_rate = min(raw_rate, Cfg.PRE_LIMITER_MAX_RPM_RATE)
+        alpha = min(1.0, dt / Cfg.PRE_LIMITER_RATE_TAU_S)
+        self._rpm_rate_ema += alpha * (raw_rate - self._rpm_rate_ema)
+        self._rpm_rate_last = td.current_rpm
+
+    def _pre_limiter_ceiling_pct(self, td: Telemetry) -> float:
+        """Return a predictive ceiling, or the legacy ceiling before fuel-cut learning."""
+        redline = self._rev_limiter.effective_redline(td)
+        if redline is None or redline <= 0.0:
+            return Cfg.UPSHIFT_LIMITER_CEIL
+
+        base_margin = max(
+            Cfg.PRE_LIMITER_BASE_MARGIN_MIN_RPM,
+            min(Cfg.PRE_LIMITER_BASE_MARGIN_MAX_RPM, redline * Cfg.PRE_LIMITER_BASE_MARGIN_PCT),
+        )
+        predicted_rise = self._rpm_rate_ema * Cfg.PRE_LIMITER_LOOKAHEAD_S
+        ceiling = (redline - base_margin - predicted_rise) / redline
+        return max(Cfg.PRE_LIMITER_MIN_PCT, min(Cfg.PRE_LIMITER_MAX_PCT, ceiling))
+
     def _update_learn_tracking(self, td: Telemetry, dt: float) -> None:
         """Track the highest forward gear seen and how long we've driven without
         reaching a higher one. No telemetry field reports the car's top gear, so
@@ -640,6 +691,7 @@ class TCULogic:
         if old_trans is not None:
             self._racing_transmission[new_ck] = old_trans
         self._current_car_key = new_ck
+        self._reset_rpm_rise_rate()
         print(
             f"[Profiles] new tune slot {storage_key(new_ck)} ({reason})"
             + (f", replaced {storage_key(old_ck)}" if old_ck else "")
@@ -943,6 +995,7 @@ class TCULogic:
             self._slip_streak = 0
             self._pending_upshift_from = None
             self._pending_upshift_until = 0.0
+            self._reset_rpm_rise_rate()
             self._last_hard_brake_time = 0.0
             self._brake_history.clear()
             self._throttle_history.clear()
@@ -1046,6 +1099,7 @@ class TCULogic:
                 self._airtime_state = "GROUND"
         if self._config.get("feat_transient_lock"):
             self._yaw_transient.update(td, now)
+        self._update_rpm_rise_rate(td, dt)
         if self._config.get("feat_drive_style"):
             self._drive_style.update(td, self._g_lat, now)
 
@@ -1087,6 +1141,7 @@ class TCULogic:
             self._peak_g = 0.0
             self._pending_upshift_from = None
             self._pending_upshift_until = 0.0
+            self._reset_rpm_rise_rate()
             self._clear_learning_for_key(ck)
             self._load_profiles(ck, td)
 
@@ -1200,9 +1255,11 @@ class TCULogic:
         self._lock_until = now + (lock_ms / 1000.0)
         self._pending_upshift_from = td.gear
         self._pending_upshift_until = now + Cfg.UPSHIFT_PENDING_TIMEOUT_S
-        self._no_upshift_until = max(
-            self._no_upshift_until, self._lock_until, self._pending_upshift_until
-        )
+        # Pending confirmation already blocks another command in the same
+        # gear.  Do not make its longer timeout a global upshift cooldown:
+        # once Forza confirms the new gear, the normal post-shift lock is all
+        # that should delay evaluating the next gear.
+        self._no_upshift_until = max(self._no_upshift_until, self._lock_until)
         if downshift_lock_s > 0:
             self._no_downshift_until = max(self._no_downshift_until, now + downshift_lock_s)
         self._we_shifted = True
@@ -1516,6 +1573,7 @@ class TCULogic:
 
         fallback = self._config.get("race_up_wot", 94) / 100
         target_pct = self._power_curve.optimal_upshift_rpm(td, fallback=fallback, offset=offset)
+        pre_limiter_pct = self._pre_limiter_ceiling_pct(td)
 
         sub = "in band"
         if self._config.get("feat_crossover_upshift", True):
@@ -1525,8 +1583,8 @@ class TCULogic:
                 # Warm car with a known next-gear ratio: tractive-force
                 # crossover picks the point, bounded below by the slider
                 # (early floor) and above by the limiter (late ceiling).
-                if td.rpm_pct >= Cfg.UPSHIFT_LIMITER_CEIL:
-                    sub = "limiter"
+                if td.rpm_pct >= pre_limiter_pct:
+                    sub = "pre-limiter" if pre_limiter_pct < Cfg.UPSHIFT_LIMITER_CEIL else "limiter"
                 elif td.rpm_pct < target_pct - Cfg.CROSSOVER_EARLY_BAND:
                     return False  # slider floor — refuse to short-shift
                 elif not decision:
@@ -1549,8 +1607,14 @@ class TCULogic:
             "feat_crossover_upshift", True
         ) and not self._power_curve.is_crossover_mature(td.car_key):
             target_pct = max(target_pct, Cfg.CROSSOVER_MATURE_MAX_R)
+        capped_by_pre_limiter = False
+        if self._config.get("feat_crossover_upshift", True):
+            capped_by_pre_limiter = pre_limiter_pct < target_pct
+            target_pct = min(target_pct, pre_limiter_pct)
         if td.rpm_pct < target_pct:
             return False
+        if capped_by_pre_limiter:
+            sub = "pre-limiter"
         return self._shift_up(td, 300, "UPSHIFT", sub, downshift_lock_s=downshift_lock_s)
 
     def _should_engine_brake(self, td: Telemetry) -> bool:

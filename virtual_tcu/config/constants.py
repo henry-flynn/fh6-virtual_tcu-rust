@@ -48,6 +48,18 @@ class Cfg:
     # Hard late ceiling: take the shift here regardless of the crossover test,
     # so a wide-ratio gear never floats the limiter waiting for crossover.
     UPSHIFT_LIMITER_CEIL = 0.99
+    # Once the real fuel cut is learned, predict the RPM reached by the time an
+    # injected shift can take effect and send the command just before fuel cut.
+    # The percentage clamps keep fast low gears conservative while allowing
+    # slow high gears to stay close to the performance-optimal redline.
+    PRE_LIMITER_LOOKAHEAD_S = 0.045
+    PRE_LIMITER_RATE_TAU_S = 0.120
+    PRE_LIMITER_BASE_MARGIN_PCT = 0.012
+    PRE_LIMITER_BASE_MARGIN_MIN_RPM = 110.0
+    PRE_LIMITER_BASE_MARGIN_MAX_RPM = 180.0
+    PRE_LIMITER_MIN_PCT = 0.960
+    PRE_LIMITER_MAX_PCT = 0.985
+    PRE_LIMITER_MAX_RPM_RATE = 20_000.0
     IMPACT_DECEL_KMH = 25.0  # single-frame speed collapse this large = a crash/impact
     REVERSE_HOLD_MS = 700
     REVERSE_EXIT_MS = 500
