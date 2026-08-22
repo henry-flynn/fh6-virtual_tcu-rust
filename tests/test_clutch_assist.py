@@ -86,6 +86,18 @@ def test_keyboard_output_without_clutch_downshift_blip(mock_keyboard):
     assert kb.is_self_press("q")
 
 
+def test_keyboard_shutdown_releases_active_relearn_blip(mock_keyboard):
+    mock_press, mock_release = mock_keyboard
+    config = ConfigStore()
+    kb = KeyboardOutput(config)
+    kb.begin_relearn_blip("w", "shift")
+
+    kb.shutdown()
+
+    assert call("w") in mock_release.call_args_list
+    assert call("shift") in mock_release.call_args_list
+
+
 def test_shift_history_sent_at():
     sh = ShiftHistory()
     td = Telemetry()

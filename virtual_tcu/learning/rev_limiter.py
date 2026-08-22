@@ -45,6 +45,13 @@ class RevLimiterDetector:
         self._torque_window.pop(car, None)
         self._peak_hold.pop(car, None)
 
+    def reset(self, car: tuple, *, clear_redline: bool = True) -> None:
+        """Clear every detector accumulator for a deliberate relearn."""
+        self._reset(car)
+        self._peak_torque.pop(car, None)
+        if clear_redline:
+            self._redline.pop(car, None)
+
     def observe(self, td: Telemetry, last_downshift_time: float, now: float):
         car = td.car_key
         if (

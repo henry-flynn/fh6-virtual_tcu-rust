@@ -103,6 +103,40 @@ class ProfileStore:
             return self.data[legacy]
         return None
 
+    @staticmethod
+    def _parse_key(key: str) -> tuple[int, ...] | None:
+        try:
+            values = tuple(int(part) for part in key.split("_"))
+        except ValueError:
+            return None
+        return values if len(values) in (3, 4) else None
+
+    def find_tune_key(
+        self, base: tuple[int, int, int], tune_signature: int
+    ) -> tuple[int, int, int, int] | None:
+        """Return the newest saved tune slot matching a live vehicle signature."""
+        exact: list[tuple[str, tuple[int, int, int, int]]] = []
+        legacy: list[tuple[str, tuple[int, int, int, int]]] = []
+        for key, profile in self.data.items():
+            parsed = self._parse_key(key)
+            if parsed is None or len(parsed) != 4 or parsed[:3] != base:
+                continue
+            stored_signature = profile.get("tune_signature")
+            if stored_signature is not None:
+                try:
+                    if int(stored_signature) != tune_signature:
+                        continue
+                except (TypeError, ValueError):
+                    continue
+            updated_at = str(profile.get("updated_at", ""))
+            target = exact if stored_signature is not None else legacy
+            target.append((updated_at, parsed))
+        candidates = exact or legacy
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return candidates[0][1]
+
     def mark_active(self, car_key: tuple[int, ...]) -> None:
         key = storage_key(car_key)
         if key not in self.data or self._active_key == key:

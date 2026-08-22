@@ -1,3 +1,4 @@
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -54,6 +55,7 @@ class VJoyOutput(OutputInterface):
         self._v_device.reset_buttons()
         self._v_device.update()
         self._blip: dict | None = None
+        self._closed = threading.Event()
 
     @property
     def key_up(self) -> str:
@@ -89,6 +91,8 @@ class VJoyOutput(OutputInterface):
 
     def _queue_shift(self, from_gear: int, target_gear: int, *, use_clutch: bool):
         # from_gear and target_gear must be 0-10
+        if self._closed.is_set():
+            return
         if not (0 <= from_gear <= 10) or not (0 <= target_gear <= 10):
             print(f"[VJoy] invalid gear numbers: from {from_gear} to {target_gear}")
             return
@@ -113,10 +117,12 @@ class VJoyOutput(OutputInterface):
             self._executor.submit(self._press_release, gear_btn, use_clutch)
 
     def shutdown(self):
+        self._closed.set()
+        self._executor.shutdown(wait=True, cancel_futures=True)
+        self.end_relearn_blip()
         self._v_device.reset()
         self._v_device.reset_buttons()
         self._v_device.update()
-        self._executor.shutdown(wait=False)
 
     # -- relearn fuel-cut blip -------------------------------------------------
 

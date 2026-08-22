@@ -114,3 +114,26 @@ def test_rpm_rate_resets_on_gear_change(make_logic):
 
     assert tcu._rpm_rate_gear == 3
     assert tcu._rpm_rate_ema == 0.0
+
+
+def test_unknown_next_gear_cannot_short_shift_below_race_floor(make_logic, out, clock):
+    tcu = make_logic("RACE", seed_ratios=False)
+    tcu._power_curve.optimal_upshift_rpm = lambda *_args, **_kwargs: 0.82
+    tcu._power_curve.crossover_upshift_ok = lambda *_args, **_kwargs: None
+    tcu._power_curve.is_crossover_mature = lambda *_args, **_kwargs: True
+    tcu._turbo_lag_block_upshift = lambda _td: False
+    td = make_telemetry(
+        gear=3,
+        engine_max_rpm=8000.0,
+        current_rpm=6800.0,
+        speed_ms=100.0 / 3.6,
+        accel_raw=255,
+        brake_raw=0,
+    )
+
+    assert not tcu._track_upshift_in_band(td, clock.now, offset=0.03)
+    assert not out.shifts
+
+    td.current_rpm = 7520.0
+    assert tcu._track_upshift_in_band(td, clock.now, offset=0.03)
+    assert out.shifts[-1][0] == "UP"

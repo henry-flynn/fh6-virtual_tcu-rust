@@ -64,3 +64,11 @@ def test_high_rpm_na_engine_shifts_near_redline():
     td = make_telemetry(gear=4, current_rpm=0.80 * _MAX_RPM, engine_max_rpm=_MAX_RPM)
     up = det.optimal_upshift_rpm(td, fallback=_FALLBACK, offset=0.03)
     assert up >= 0.90
+
+
+def test_mature_curve_never_undercuts_configured_wot_floor(monkeypatch):
+    det = PowerCurveDetector()
+    td = make_telemetry(gear=4, current_rpm=0.85 * _MAX_RPM, engine_max_rpm=_MAX_RPM)
+    monkeypatch.setattr(det, "_peaks", lambda _key: (0.55, 0.78, 1.0))
+
+    assert det.optimal_upshift_rpm(td, fallback=_FALLBACK, offset=0.03) == _FALLBACK

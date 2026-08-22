@@ -1,3 +1,4 @@
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -32,6 +33,7 @@ class KeyboardOutput(OutputInterface):
         self._self_press_until: dict[str, float] = {}
         self.SELF_PRESS_WINDOW_S = 0.15
         self._blip_keys: tuple[str, str] | None = None
+        self._closed = threading.Event()
         # Single worker ensures keystrokes are executed sequentially without thread leaks
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="KB_Worker")
 
@@ -84,6 +86,8 @@ class KeyboardOutput(OutputInterface):
 
     def shift_to(self, from_gear: int, target_gear: int):
         # from_gear and target_gear must be 0-10
+        if self._closed.is_set():
+            return
         if not (0 <= from_gear <= 10) or not (0 <= target_gear <= 10):
             print(f"[Keyboard] invalid gear numbers: from {from_gear} to {target_gear}")
             return
@@ -124,6 +128,8 @@ class KeyboardOutput(OutputInterface):
 
     def shift_no_clutch(self, from_gear: int, target_gear: int):
         """Shift without clutch, retaining the configured downshift blip."""
+        if self._closed.is_set():
+            return
         if not (0 <= from_gear <= 10) or not (0 <= target_gear <= 10):
             print(f"[Keyboard] invalid gear numbers: from {from_gear} to {target_gear}")
             return
@@ -146,7 +152,9 @@ class KeyboardOutput(OutputInterface):
         self._executor.submit(_multi_shift)
 
     def shutdown(self):
-        self._executor.shutdown(wait=False)
+        self._closed.set()
+        self.end_relearn_blip()
+        self._executor.shutdown(wait=True, cancel_futures=True)
 
     # -- relearn fuel-cut blip -------------------------------------------------
 
@@ -185,14 +193,23 @@ class KeyboardOutput(OutputInterface):
 
     def _press_release(self, key: str):
         """Simple press-hold-release without clutch."""
+        pressed = False
         try:
             key = key.lower()
             self._self_press_until[key] = time.time() + self.SELF_PRESS_WINDOW_S
             keyboard.press(key)
+            pressed = True
             time.sleep(Cfg.KEY_HOLD_S)
             keyboard.release(key)
+            pressed = False
         except Exception as e:
             print(f"[KB] Input simulation failed: {e}")
+        finally:
+            if pressed:
+                try:
+                    keyboard.release(key)
+                except Exception:
+                    pass
 
     def _press_release_with_blip(self, key: str):
         """Downshift rev match without clutch: shift and tap throttle together."""

@@ -130,7 +130,7 @@ DEFAULTS = {
     "clutch_key": "shift",  # keyboard clutch key (FH6 = shift)
     "throttle_key": "w",  # keyboard throttle key (FH6 default = w); used by the F7 relearn blip
     "feat_relearn_blip": True,  # F7 relearn auto-revs to fuel cut (clutch + throttle) when parked
-    "relearn_blip_timeout_ms": 1500,  # max time to hold throttle waiting for the fuel-cut lock
+    "relearn_blip_timeout_ms": 3000,  # max time to hold throttle waiting for the fuel-cut lock
     "clutch_pre_ms": 20,  # ms between clutch press and shift key press
     "clutch_overlap_ms": 55,  # ms shift key is held while clutch is down
     "clutch_release_ms": 25,  # ms between shift key release and clutch release

@@ -26,6 +26,7 @@ class TelemetryReceiver:
         self.last_recv_time = 0.0
         self.error_msg = ""
         self._bound_port = 0
+        self._generation = 0
 
     def _resolve_port(self) -> int:
         if self._config is not None:
@@ -41,22 +42,40 @@ class TelemetryReceiver:
             self.stop()
 
         port = self._resolve_port()
+        sock: socket.socket | None = None
         try:
-            self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             # Intentionally NOT setting SO_REUSEADDR: on Windows it acts like
             # SO_REUSEPORT for UDP, letting a second instance silently bind to
             # the same port while only one socket actually receives packets.
             # That produced confusing "disconnected in UI but auto-shift still
             # works" reports. Hard-fail instead so the user sees a real error.
-            self._sock.bind((Cfg.UDP_IP, port))
+            sock.bind((Cfg.UDP_IP, port))
         except OSError as e:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
             self.error_msg = str(e)
             self._bound_port = 0
             return False
 
+        self._sock = sock
         self._bound_port = port
+        self._generation += 1
+        generation = self._generation
+        with self._lock:
+            self.last_recv_time = 0.0
+            self._latest = None
+            self._latest_raw = None
         self._running.set()
-        self._thread = threading.Thread(target=self._loop, daemon=True, name="UDP_Receiver")
+        self._thread = threading.Thread(
+            target=self._loop,
+            args=(sock, generation, port),
+            daemon=True,
+            name="UDP_Receiver",
+        )
         self._thread.start()
         print(f"  [OK] UDP telemetry on :{port}")
         return True
@@ -67,27 +86,28 @@ class TelemetryReceiver:
 
     def stop(self):
         self._running.clear()
+        self._generation += 1
+        sock = self._sock
+        self._sock = None
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=1.0)
-        if self._sock:
-            try:
-                self._sock.close()
-            except Exception:
-                pass
-            self._sock = None
+        self._thread = None
+        self._bound_port = 0
         self._udp_hub.close()
 
-    def _loop(self):
-        while self._running.is_set():
+    def _loop(self, sock: socket.socket, generation: int, listen_port: int):
+        while self._running.is_set() and generation == self._generation:
             try:
-                if self._sock is None:
-                    break
-
-                ready = select.select([self._sock], [], [], 0.5)
+                ready = select.select([sock], [], [], 0.5)
                 if not ready[0]:
                     continue
 
-                raw, _ = self._sock.recvfrom(1024)
+                raw, _ = sock.recvfrom(1024)
                 td = parse_fh6_packet(raw)
 
                 if td is not None:
@@ -99,7 +119,7 @@ class TelemetryReceiver:
                         self._latest_raw = raw
 
                     self._logger.write_packet(raw)
-                    self._udp_hub.forward(raw, self._bound_port)
+                    self._udp_hub.forward(raw, listen_port)
                     if self.on_packet:
                         self.on_packet(td, raw)
 

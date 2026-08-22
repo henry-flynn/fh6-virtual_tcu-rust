@@ -21,6 +21,7 @@ const STOP_TIMEOUT_MS = 5_000
 const HEALTH_POLL_MS = 200
 const PORT_RELEASE_MS = 300
 const PROCESS_EXIT_POLL_MS = 50
+const GRACEFUL_STOP_MS = 4_000
 
 type BackendPhase = 'idle' | 'starting' | 'ready' | 'stopping'
 
@@ -76,8 +77,9 @@ async function killBackendProcess(pid: number, proc?: ChildProcess | null): Prom
       }
     }
 
-    const waitForExit = async () => {
-      for (let attempt = 0; attempt < 20; attempt++) {
+    const waitForExit = async (timeoutMs: number) => {
+      const attempts = Math.max(1, Math.ceil(timeoutMs / PROCESS_EXIT_POLL_MS))
+      for (let attempt = 0; attempt < attempts; attempt++) {
         try {
           process.kill(pid, 0)
         } catch {
@@ -88,12 +90,21 @@ async function killBackendProcess(pid: number, proc?: ChildProcess | null): Prom
       return false
     }
 
+    try {
+      if (proc?.stdin?.writable) {
+        proc.stdin.write('shutdown\n')
+        if (await waitForExit(GRACEFUL_STOP_MS)) return
+      }
+    } catch {
+      // Fall through to forced termination.
+    }
+
     await killTree()
-    if (await waitForExit()) return
+    if (await waitForExit(1_000)) return
 
     // taskkill can return before a busy PyInstaller child has fully exited.
     await killTree()
-    await waitForExit()
+    await waitForExit(1_000)
     return
   }
 
@@ -234,7 +245,7 @@ export class BackendLifecycle {
       proc = spawn(cmd, args, {
         cwd,
         windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['pipe', 'pipe', 'pipe'],
       })
     } catch (err) {
       this.phase = 'idle'

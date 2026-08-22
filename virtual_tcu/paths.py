@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -30,25 +31,28 @@ def _appdata_dir() -> Path:
     return root / "VirtualTCU"
 
 
-def _dir_is_writable(directory: Path) -> bool:
-    try:
-        directory.mkdir(parents=True, exist_ok=True)
-        probe = directory / ".tcu_write_probe"
-        probe.write_text("")
-        probe.unlink(missing_ok=True)
-        return True
-    except OSError:
-        return False
+def _migrate_legacy_frozen_data(data: Path) -> None:
+    legacy = install_dir()
+    if legacy == data:
+        return
+    for name in ("tcu_config.json", "tcu_profiles.json"):
+        source = legacy / name
+        target = data / name
+        if target.exists() or not source.is_file():
+            continue
+        try:
+            shutil.copy2(source, target)
+            print(f"  [OK] Migrated {name} to {data}")
+        except OSError as exc:
+            print(f"  [!] Could not migrate {name}: {exc}")
 
 
 def user_data_dir() -> Path:
-    """Writable data directory (exe folder when frozen, cwd in dev)."""
+    """Stable writable data directory (APPDATA when frozen, cwd in dev)."""
     if is_frozen():
-        data = install_dir()
-        if not _dir_is_writable(data):
-            print(f"  [!] Install folder not writable ({data}), using {_appdata_dir()}")
-            data = _appdata_dir()
-            data.mkdir(parents=True, exist_ok=True)
+        data = _appdata_dir()
+        data.mkdir(parents=True, exist_ok=True)
+        _migrate_legacy_frozen_data(data)
     else:
         data = Path.cwd()
         data.mkdir(parents=True, exist_ok=True)

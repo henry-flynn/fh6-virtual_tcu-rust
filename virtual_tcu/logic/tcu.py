@@ -65,6 +65,9 @@ LEARN_MIN_TOP_FALLBACK = 4
 # treat the cap as the real top and stop retry-clearing it — so a short (<=5-
 # gear) box proves its top via the cap instead of needing a 30 s cruise plateau.
 CAP_CONFIRM_STICKY = 2
+PROFILE_AUTOSAVE_S = 15.0
+TRANSMISSION_PROBE_TIMEOUT_S = 0.35
+RELEARN_BLIP_MIN_TIMEOUT_S = 3.0
 
 
 class TCULogic:
@@ -145,6 +148,9 @@ class TCULogic:
         self._reverse_lock_until = 0.0
         self._current_car_key: tuple | None = None
         self._tune_id_by_base: dict[tuple[int, int, int], int] = {}
+        self._signature_by_key: dict[tuple, int] = {}
+        self._last_profile_save = 0.0
+        self._shutdown_event = threading.Event()
         # Saved per-gear ratio fingerprint of the active tune (raw rpm/(km/h)),
         # plus a per-gear streak of consecutive live samples that disagree with
         # it. When any well-sampled gear drifts past threshold for long enough,
@@ -201,32 +207,37 @@ class TCULogic:
 
     def save_profiles(self):
         """Persist all learning data to ProfileStore for the current car."""
-        ck = self._current_car_key
-        if ck is None or ck[0] <= 0:
-            return
-        profile: dict = {}
-        gr = self._calibrator.dump(ck)
-        if gr is not None:
-            profile["gear_ratios"] = gr["ratios"]
-            profile["gear_counts"] = gr["counts"]
-        pc = self._power_curve.dump(ck)
-        if pc is not None:
-            profile["power_curve"] = pc
-        rl = self._rev_limiter.dump(ck)
-        if rl is not None:
-            profile["rev_limiter"] = rl
-        if ck in self._racing_transmission:
-            profile["racing_transmission"] = self._racing_transmission[ck]
-        if profile:
+        with self._data_lock:
+            ck = self._current_car_key
+            if ck is None or ck[0] <= 0:
+                return
+            profile: dict = {}
+            gr = self._calibrator.dump(ck)
+            if gr is not None:
+                profile["gear_ratios"] = gr["ratios"]
+                profile["gear_counts"] = gr["counts"]
+            pc = self._power_curve.dump(ck)
+            if pc is not None:
+                profile["power_curve"] = pc
+            rl = self._rev_limiter.dump(ck)
+            if rl is not None:
+                profile["rev_limiter"] = rl
+            if ck in self._racing_transmission:
+                profile["racing_transmission"] = self._racing_transmission[ck]
+            profile["learning_state"] = {
+                "max_gear_seen": self._max_gear_seen.get(ck, 0),
+                "gear_plateau_s": self._gear_plateau_s.get(ck, 0.0),
+                "upshift_cap": self._upshift_cap_by_key.get(ck, 10),
+                "cap_confirm": self._cap_confirm.get(ck, 0),
+            }
             from datetime import datetime
 
             profile["updated_at"] = datetime.now(UTC).isoformat()
-            if self._current_car_key == ck:
-                # Last seen telemetry for this slot (set in _sync_profile_tune_id).
-                sig = getattr(self, "_active_tune_signature", None)
-                if sig is not None:
-                    profile["tune_signature"] = sig
-            self._profiles.set(ck, profile)
+            sig = self._signature_by_key.get(ck)
+            if sig is not None:
+                profile["tune_signature"] = sig
+            if self._profiles.set(ck, profile):
+                self._last_profile_save = time.monotonic()
 
     def _sync_profile_tune_id(self, td: Telemetry) -> None:
         """Bind telemetry to the active per-tune profile slot for this car."""
@@ -235,9 +246,14 @@ class TCULogic:
             return
         prev_sig = self._active_tune_signature
         prev_base = self._prev_base
-        if base not in self._tune_id_by_base:
-            self._tune_id_by_base[base] = td.tune_signature
+        signature_changed = (
+            prev_base == base and prev_sig is not None and prev_sig != td.tune_signature
+        )
+        if base not in self._tune_id_by_base or signature_changed:
+            saved_key = self._profiles.find_tune_key(base, td.tune_signature)
+            self._tune_id_by_base[base] = saved_key[3] if saved_key else td.tune_signature
         td.profile_tune_id = self._tune_id_by_base[base]
+        self._signature_by_key[td.car_key] = td.tune_signature
         self._active_tune_signature = td.tune_signature
         self._prev_base = base
         if prev_sig is not None and prev_sig != td.tune_signature and prev_base == base:
@@ -249,9 +265,7 @@ class TCULogic:
         self._power_curve._fits.pop(ck, None)
         self._power_curve._max_r.pop(ck, None)
         self._power_curve._min_r.pop(ck, None)
-        self._rev_limiter._redline.pop(ck, None)
-        self._rev_limiter._rpm_window.pop(ck, None)
-        self._rev_limiter._peak_hold.pop(ck, None)
+        self._rev_limiter.reset(ck)
         self._profile_baseline_ratios.pop(ck, None)
         self._drift_streak.pop(ck, None)
         self._upshift_cap_by_key.pop(ck, None)
@@ -280,7 +294,7 @@ class TCULogic:
                 self._detect_total_frames = 0
                 self._detect_from_gear = from_gear
                 self._detect_gear_moved = False
-                self._detect_deadline = time.monotonic() + 2.0
+                self._detect_deadline = time.monotonic() + TRANSMISSION_PROBE_TIMEOUT_S
                 self._kb.shift_no_clutch(from_gear, target_gear)
                 return
             if trans_type is True:
@@ -300,11 +314,17 @@ class TCULogic:
 
         if time.monotonic() > self._detect_deadline:
             if not self._detect_gear_moved:
-                # The key may have been intercepted by IME or a focus change.
-                print(
-                    f"[TransDetect] retry - gear never moved ({self._detect_total_frames} frames)"
-                )
+                # A sequential box acknowledges within a few telemetry frames.
+                # No movement by the short deadline means the safe recovery is
+                # an immediate clutch-assisted retry, not a 1.2 s pending wait
+                # followed by a low-gear cap.
+                ck = self._detect_active
+                self._racing_transmission[ck] = False
+                from_gear = self._detect_from_gear
+                print(f"[TransDetect] clutch retry ({self._detect_total_frames} frames)")
                 self._detect_active = None
+                if 1 <= from_gear < 10:
+                    self._kb.shift_to(from_gear, from_gear + 1)
                 return
             ck = self._detect_active
             self._racing_transmission[ck] = False
@@ -347,9 +367,7 @@ class TCULogic:
             # blip re-measures the fuel cut from scratch. The detector is
             # rise-only, so a stale-high reading would never be corrected down
             # unless we clear it first.
-            self._rev_limiter._redline.pop(ck, None)
-            self._rev_limiter._rpm_window.pop(ck, None)
-            self._rev_limiter._peak_hold.pop(ck, None)
+            self._rev_limiter.reset(ck)
             self._profile_baseline_ratios.pop(ck, None)
             self._drift_streak.pop(ck, None)
             self._upshift_cap_by_key.pop(ck, None)
@@ -357,7 +375,6 @@ class TCULogic:
             self._cap_confirm.pop(ck, None)
             self._max_gear_seen.pop(ck, None)
             self._gear_plateau_s.pop(ck, None)
-            self._racing_transmission.pop(ck, None)
             self._reset_rpm_rise_rate()
             # Persisted: strip the relearned blocks (incl. rev limiter) so they
             # don't reload; keep the rest of the profile (metadata).
@@ -368,7 +385,6 @@ class TCULogic:
                     "gear_counts",
                     "power_curve",
                     "rev_limiter",
-                    "racing_transmission",
                 ):
                     profile.pop(stale, None)
                 self._profiles.set(ck, profile)
@@ -416,7 +432,7 @@ class TCULogic:
             return
         throttle_key = str(self._config.get("throttle_key", "w")).lower()
         clutch_key = str(self._config.get("clutch_key", "shift")).lower()
-        timeout_s = max(0.5, int(self._config.get("relearn_blip_timeout_ms", 1500)) / 1000.0)
+        timeout_s = self._relearn_blip_timeout_s()
         self._relearn_blip_active = True
         learned = moved = False
         try:
@@ -424,6 +440,8 @@ class TCULogic:
             deadline = time.monotonic() + timeout_s
             while time.monotonic() < deadline:
                 time.sleep(0.05)
+                if self._shutdown_event.is_set():
+                    break
                 if self._rev_limiter.dump(ck) is not None:
                     learned = True
                     break
@@ -447,6 +465,10 @@ class TCULogic:
         else:
             self._set_relearn_status("timeout")
             print("[Relearn] timed out before locking the fuel cut; try again while parked.")
+
+    def _relearn_blip_timeout_s(self) -> float:
+        requested_ms = int(self._config.get("relearn_blip_timeout_ms", 3000))
+        return max(RELEARN_BLIP_MIN_TIMEOUT_S, requested_ms / 1000.0)
 
     def _resolve_pending_upshift(self, td: Telemetry, now: float) -> None:
         """Clear or cap upshift targets once the game confirms or rejects a shift."""
@@ -487,7 +509,10 @@ class TCULogic:
                     self._cap_confirm[ck] = self._cap_confirm.get(ck, 0) + 1
                 else:
                     self._cap_confirm[ck] = 1  # cap dropped to a lower gear → restart
-                confirmed = self._cap_confirm[ck] >= CAP_CONFIRM_STICKY
+                confirmed = (
+                    rejected_gear >= Cfg.UPSHIFT_CAP_HARD_FROM_GEAR
+                    and self._cap_confirm[ck] >= CAP_CONFIRM_STICKY
+                )
                 if td.gear < Cfg.UPSHIFT_CAP_HARD_FROM_GEAR and not confirmed:
                     self._upshift_cap_set_at[ck] = now  # soft: eligible for retry-clear
                 else:
@@ -503,7 +528,10 @@ class TCULogic:
         cap = self._upshift_cap_by_key.get(ck, 10)
         if cap >= 10 or td.gear < cap:
             return
-        if self._cap_confirm.get(ck, 0) >= CAP_CONFIRM_STICKY:
+        if (
+            cap >= Cfg.UPSHIFT_CAP_HARD_FROM_GEAR
+            and self._cap_confirm.get(ck, 0) >= CAP_CONFIRM_STICKY
+        ):
             return  # confirmed real top gear — never retry-clear
         if td.gear >= Cfg.UPSHIFT_CAP_HARD_FROM_GEAR:
             return
@@ -628,11 +656,7 @@ class TCULogic:
         # after a learned redline has overwritten engine_max_rpm — would yield a
         # "real-redline" signature that never matches the stored "nominal" one,
         # falsely rejecting the profile and reverting the car to "learning".
-        live_sig = (
-            self._active_tune_signature
-            if self._active_tune_signature is not None
-            else td.tune_signature
-        )
+        live_sig = self._signature_by_key.get(ck, td.tune_signature)
         if stored_sig is not None and stored_sig != live_sig:
             print(
                 f"[Profiles] engine/drivetrain changed for {storage_key(ck)} "
@@ -673,6 +697,23 @@ class TCULogic:
             self._rev_limiter.load(ck, data["rev_limiter"])
         if "racing_transmission" in data:
             self._racing_transmission[ck] = bool(data["racing_transmission"])
+        learning_state = data.get("learning_state")
+        if isinstance(learning_state, dict):
+            try:
+                max_seen = max(0, min(10, int(learning_state.get("max_gear_seen", 0))))
+                plateau = max(0.0, float(learning_state.get("gear_plateau_s", 0.0)))
+                cap = max(1, min(10, int(learning_state.get("upshift_cap", 10))))
+                cap_confirm = max(0, int(learning_state.get("cap_confirm", 0)))
+            except (TypeError, ValueError):
+                pass
+            else:
+                if cap < Cfg.UPSHIFT_CAP_HARD_FROM_GEAR:
+                    cap = 10
+                    cap_confirm = 0
+                self._max_gear_seen[ck] = max_seen
+                self._gear_plateau_s[ck] = plateau
+                self._upshift_cap_by_key[ck] = cap
+                self._cap_confirm[ck] = cap_confirm
 
     def _split_tune_profile(self, td: Telemetry, reason: str) -> None:
         """Allocate a new tune_id slot when saved gear ratios no longer match the car."""
@@ -685,6 +726,7 @@ class TCULogic:
         self._tune_id_by_base[base] = new_id
         td.profile_tune_id = new_id
         new_ck = td.car_key
+        self._signature_by_key[new_ck] = td.tune_signature
         if old_ck is not None:
             self._clear_learning_for_key(old_ck)
         self._clear_learning_for_key(new_ck)
@@ -743,6 +785,9 @@ class TCULogic:
             self._split_tune_profile(td, f"gearbox change ({flagged} gears drifted)")
 
     def shutdown(self):
+        self._shutdown_event.set()
+        if self._relearn_blip_active:
+            self._kb.end_relearn_blip()
         self.save_profiles()
         self._audio_executor.shutdown(wait=False)
         self._discord_executor.shutdown(wait=False)
@@ -752,8 +797,8 @@ class TCULogic:
 
     def _setup_paddle_listeners(self):
         kb = self._kb
-        down_key = kb.key_up
-        up_key = kb.key_down
+        down_key = kb.key_down
+        up_key = kb.key_up
 
         if not down_key or not up_key:
             return
@@ -974,7 +1019,37 @@ class TCULogic:
     def _process_internal(self, td: Telemetry, raw_packet: bytes | None):
         now = time.time()
         self._last_td = td
+
+        incoming_base = car_key_base(td)
+        current_base = self._current_car_key[:3] if self._current_car_key is not None else None
+        switched_base = incoming_base[0] > 0 and current_base != incoming_base
+        switched_signature = (
+            incoming_base[0] > 0
+            and current_base == incoming_base
+            and self._active_tune_signature is not None
+            and self._active_tune_signature != td.tune_signature
+        )
+        saved_previous = (switched_base or switched_signature) and self._current_car_key is not None
+        if saved_previous:
+            self.save_profiles()
+
+        self._sync_profile_tune_id(td)
+        ck = td.car_key
+        if self._detect_active is not None and self._detect_active != ck:
+            self._detect_active = None
         self._detect_transmission_frame(td)
+
+        if ck[0] > 0 and ck != self._current_car_key:
+            if self._current_car_key is not None and not saved_previous:
+                self.save_profiles()
+            self._current_car_key = ck
+            self._peak_rpm = 0.0
+            self._peak_g = 0.0
+            self._pending_upshift_from = None
+            self._pending_upshift_until = 0.0
+            self._reset_rpm_rise_rate()
+            self._clear_learning_for_key(ck)
+            self._load_profiles(ck, td)
 
         is_race_now = bool(td.is_race_on)
         self._was_race_on = is_race_now
@@ -1071,7 +1146,6 @@ class TCULogic:
 
         self._update_turbo(td, dt)
         self._update_attitude(td)
-        self._sync_profile_tune_id(td)
         self._calibrator.observe(td)
 
         self._rev_limiter.observe(td, self._last_downshift_time, now)
@@ -1131,21 +1205,9 @@ class TCULogic:
             self._tcu_state_sub = "exiting R..."
             return
 
-        ck = td.car_key
-        if ck[0] > 0 and ck != self._current_car_key:
-            # Save previous car's learned state before switching.
-            if self._current_car_key is not None:
-                self.save_profiles()
-            self._current_car_key = ck
-            self._peak_rpm = 0.0
-            self._peak_g = 0.0
-            self._pending_upshift_from = None
-            self._pending_upshift_until = 0.0
-            self._reset_rpm_rise_rate()
-            self._clear_learning_for_key(ck)
-            self._load_profiles(ck, td)
-
         self._check_tune_ratio_drift(td)
+        if time.monotonic() - self._last_profile_save >= PROFILE_AUTOSAVE_S:
+            self.save_profiles()
 
         current_mode = self.mode
         if current_mode != self._last_processed_mode:
@@ -1572,7 +1634,10 @@ class TCULogic:
             return False
 
         fallback = self._config.get("race_up_wot", 94) / 100
-        target_pct = self._power_curve.optimal_upshift_rpm(td, fallback=fallback, offset=offset)
+        target_pct = max(
+            fallback,
+            self._power_curve.optimal_upshift_rpm(td, fallback=fallback, offset=offset),
+        )
         pre_limiter_pct = self._pre_limiter_ceiling_pct(td)
 
         sub = "in band"

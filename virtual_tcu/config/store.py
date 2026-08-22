@@ -1,4 +1,5 @@
 import json
+import threading
 from pathlib import Path
 
 from virtual_tcu import paths
@@ -9,7 +10,8 @@ from virtual_tcu.config.web_bind import valid_bind_host
 class ConfigStore:
     def __init__(self, path: str | Path | None = None):
         self.path = Path(path) if path is not None else paths.config_file()
-        self.data: dict[str, float | bool] = dict(DEFAULTS)
+        self.data: dict[str, object] = dict(DEFAULTS)
+        self._lock = threading.RLock()
         self.load()
 
     def load(self):
@@ -54,9 +56,18 @@ class ConfigStore:
                 print(f"[Config] invalid udp_port {udp_port}, using default")
                 self.data["udp_port"] = DEFAULTS["udp_port"]
                 new_keys_added = True
-            if str(self.data.get("current_mode", "")).upper() == "DYNAMIC":
+            current_mode = str(self.data.get("current_mode", "")).upper()
+            if current_mode == "DYNAMIC":
                 print("[Config] DYNAMIC mode removed, migrating current_mode to COMFORT")
                 self.data["current_mode"] = "COMFORT"
+                new_keys_added = True
+            elif current_mode in {"COMFORT", "RACE", "DRIFT", "OFFROAD", "MANUAL"}:
+                if self.data.get("current_mode") != current_mode:
+                    self.data["current_mode"] = current_mode
+                    new_keys_added = True
+            else:
+                print(f"[Config] invalid current_mode {current_mode!r}, using default")
+                self.data["current_mode"] = DEFAULTS["current_mode"]
                 new_keys_added = True
             if new_keys_added:
                 self.save()
@@ -70,15 +81,19 @@ class ConfigStore:
             self.save()
 
     def save(self):
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(self.data, indent=2))
-        except Exception as e:
-            print(f"[Config] save failed: {e}")
+        with self._lock:
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                temp_path = self.path.with_name(f"{self.path.name}.tmp")
+                temp_path.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
+                temp_path.replace(self.path)
+            except Exception as e:
+                print(f"[Config] save failed: {e}")
 
     def reset(self):
-        self.data = dict(DEFAULTS)
-        self.save()
+        with self._lock:
+            self.data = dict(DEFAULTS)
+            self.save()
 
     def set_network(self, host: str, web_port, udp_port) -> tuple[bool, str]:
         host = str(host).strip()
@@ -91,10 +106,11 @@ class ConfigStore:
             return False, "invalid_port"
         web_port = max(1024, min(65535, web_port))
         udp_port = max(1, min(65535, udp_port))
-        self.data["web_host"] = host
-        self.data["web_port"] = web_port
-        self.data["udp_port"] = udp_port
-        self.save()
+        with self._lock:
+            self.data["web_host"] = host
+            self.data["web_port"] = web_port
+            self.data["udp_port"] = udp_port
+            self.save()
         return True, ""
 
     def set_web_bind(self, host: str, port) -> tuple[bool, str]:
@@ -112,7 +128,11 @@ class ConfigStore:
             if key in ("web_host", "web_port", "udp_port"):
                 return
             elif isinstance(default_v, str):
-                value = str(value).strip().lower()
+                value = str(value).strip()
+                if key == "current_mode":
+                    value = value.upper()
+                else:
+                    value = value.lower()
                 if not value and key.startswith("shift_key_"):
                     value = str(default_v)
                 elif not value and key.startswith("hotkey_"):
@@ -130,13 +150,16 @@ class ConfigStore:
                     value = max(1, min(65535, value))
                 elif key == "blip_ms":
                     value = max(0, min(150, value))
+                elif key == "relearn_blip_timeout_ms":
+                    value = max(500, min(10000, value))
                 elif key not in ("launch_rpm",):
                     value = max(0, min(100, value))
                 else:
                     value = max(1000, min(10000, value))
             elif isinstance(default_v, float):
                 value = float(value)
-            self.data[key] = value
-            self.save()
+            with self._lock:
+                self.data[key] = value
+                self.save()
         except (TypeError, ValueError) as e:
             print(f"[Config] set({key!r}, {value!r}) failed: {e}")

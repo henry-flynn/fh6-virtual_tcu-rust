@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import sys
+import threading
 import time
 import webbrowser
 
@@ -49,6 +50,20 @@ async def main_async(receiver, tcu, config, logger, *, backend_only: bool = Fals
         await headless_loop()
         return
 
+    stop_event = asyncio.Event()
+    if backend_only:
+        loop = asyncio.get_running_loop()
+
+        def watch_parent():
+            try:
+                command = sys.stdin.readline()
+            except Exception:
+                command = ""
+            if not command or command.strip().lower() == "shutdown":
+                loop.call_soon_threadsafe(stop_event.set)
+
+        threading.Thread(target=watch_parent, daemon=True, name="Parent_Watcher").start()
+
     server = WebServer(
         receiver,
         tcu,
@@ -88,7 +103,6 @@ async def main_async(receiver, tcu, config, logger, *, backend_only: bool = Fals
             pass
 
     try:
-        stop_event = asyncio.Event()
         await stop_event.wait()
     finally:
         await server.stop()
@@ -125,9 +139,7 @@ def setup_hotkeys(tcu: TCULogic, config: ConfigStore, logger: TelemetryLogger):
         (
             config.get("hotkey_toggle_clutch", "f10"),
             "toggle_clutch",
-            lambda: print(
-                f"  [Clutch] {'ON' if toggle_clutch_assist(config) else 'OFF'}"
-            ),
+            lambda: print(f"  [Clutch] {'ON' if toggle_clutch_assist(config) else 'OFF'}"),
         ),
     ]
 
@@ -208,10 +220,10 @@ def main():
     except KeyboardInterrupt:
         print("\n  Shutting down...")
     finally:
-        logger.stop()
         receiver.stop()
-        kb.shutdown()
         tcu.shutdown()
+        kb.shutdown()
+        logger.stop()
 
 
 if __name__ == "__main__":

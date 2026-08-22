@@ -225,14 +225,11 @@ class PowerCurveDetector:
         if pp is None:
             return fallback
         model = max(0.65, min(0.99, pp + offset))
-        # Blend: early low-confidence estimates lean on the fallback,
-        # mature ones trust the model fully. Never upshift earlier than the
-        # configured fallback while high-RPM coverage is still missing.
+        # The configured WOT point is a hard early floor. The learned curve may
+        # hold a gear longer, but must never turn a Race 94% setting into an
+        # 80-85% short shift after the first high-rpm sample matures the model.
         blended = conf * model + (1.0 - conf) * fallback
-        max_r = self._max_r.get(td.car_key, 0.0)
-        if max_r < self.HIGH_RPM_COVERAGE:
-            return max(blended, fallback)
-        return blended
+        return max(blended, fallback)
 
     def _torque_model(self, car_key: tuple):
         """Return a callable ``r -> torque`` (rpm fraction 0..1, torque in the

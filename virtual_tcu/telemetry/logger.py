@@ -200,10 +200,14 @@ class TelemetryLogger:
                 if self._mode == "all":
                     self._write_record_locked(rel_ms, raw)
                     return
-                self._buffer.append((rel_ms, raw))
                 if self._post_event_remaining > 0:
                     self._write_record_locked(rel_ms, raw)
                     self._post_event_remaining -= 1
+                else:
+                    # Post-event packets are already on disk. Keeping them in
+                    # the pre-event buffer writes them again at the next shift,
+                    # producing duplicate records and backwards timestamps.
+                    self._buffer.append((rel_ms, raw))
                 return
         self.stop()
 

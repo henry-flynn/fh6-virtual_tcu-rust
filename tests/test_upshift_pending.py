@@ -104,6 +104,30 @@ def test_failed_low_gear_upshift_retries_at_redline(make_logic, out, clock):
     assert len(ups) <= 6
 
 
+def test_repeated_low_gear_rejections_never_become_sticky(make_logic, clock):
+    tcu = make_logic("RACE")
+    td = make_telemetry(
+        gear=1,
+        current_rpm=7600,
+        engine_max_rpm=8000.0,
+        speed_ms=60.0 / 3.6,
+        accel_raw=255,
+        brake_raw=0,
+    )
+
+    for _ in range(3):
+        tcu._pending_upshift_from = 1
+        tcu._pending_upshift_until = clock.now
+        tcu._resolve_pending_upshift(td, clock.now)
+        assert tcu._upshift_cap_by_key[CAR_KEY] == 1
+
+        clock.now += 0.81
+        tcu._maybe_retry_upshift_cap(td, clock.now)
+        assert tcu._upshift_cap_by_key[CAR_KEY] == 10
+
+    assert tcu._cap_confirm[CAR_KEY] >= 2
+
+
 def test_manual_downshift_cancels_pending_without_learning_false_top(make_logic, out, clock):
     tcu = make_logic("COMFORT")
     td = make_telemetry(
