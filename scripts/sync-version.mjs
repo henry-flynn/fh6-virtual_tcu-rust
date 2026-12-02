@@ -46,3 +46,22 @@ if (initNext !== init) {
   writeFileSync(initPath, initNext)
   console.info(`sync-version: virtual_tcu/__init__.py → ${version}`)
 }
+
+const cargoPath = resolve(root, 'backend-rs/Cargo.toml')
+const cargoToml = readFileSync(cargoPath, 'utf-8')
+const cargoNext = cargoToml.replace(/^version = "[^"]*"/m, `version = "${version}"`)
+if (cargoNext !== cargoToml) {
+  writeFileSync(cargoPath, cargoNext)
+  console.info(`sync-version: backend-rs/Cargo.toml → ${version}`)
+}
+
+const rustLibPath = resolve(root, 'backend-rs/src/lib.rs')
+const rustLib = readFileSync(rustLibPath, 'utf-8')
+const rustLibNext = rustLib.replace(
+  /^pub const VERSION: &str = "[^"]*";/m,
+  `pub const VERSION: &str = "${version}";`,
+)
+if (rustLibNext !== rustLib) {
+  writeFileSync(rustLibPath, rustLibNext)
+  console.info(`sync-version: backend-rs/src/lib.rs → ${version}`)
+}

@@ -14,6 +14,7 @@
     "dev:electron": "pnpm --filter virtual-tcu dev",
     "build:dashboard": "pnpm --filter virtual-tcu-web-ui build",
     "build:electron": "pnpm --filter virtual-tcu build",
+    "build:backend:rs": "cargo build --release --manifest-path backend-rs/Cargo.toml",
     "version:sync": "node scripts/sync-version.mjs",
     "build": "pnpm version:sync && pnpm build:dashboard && pnpm build:electron",
     "typecheck": "pnpm -r typecheck && pnpm test:ui",
@@ -24,6 +25,7 @@
     "test:i18n": "node --test tests/i18n.test.mjs",
     "test:ui": "node --test tests/i18n.test.mjs tests/ws-client.test.mjs",
     "test:py": "pytest",
+    "test:rs": "cargo test --manifest-path backend-rs/Cargo.toml",
     "prepare": "husky && node scripts/sync-version.mjs"
   },
   "dependencies": {

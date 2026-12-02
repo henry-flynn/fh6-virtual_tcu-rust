@@ -9,12 +9,15 @@ files:
   - out/**/*
   - package.json
 
-# Bundle the PyInstaller onedir output (built outside this directory) as
-# extraResources/backend/VirtualTCU.exe. The Electron main process spawns it
-# with --backend-only at startup.
+# Bundle the Rust backend binary and compiled dashboard assets as
+# extraResources/backend/VirtualTCU.exe + web/dist.
 extraResources:
-  - from: ../../dist/VirtualTCU
+  - from: ../../backend-rs/target/release
     to: backend
+    filter:
+      - VirtualTCU.exe
+  - from: ../../virtual_tcu/web/dist
+    to: backend/web/dist
     filter:
       - '**/*'
   - from: build/icon.ico

@@ -1,0 +1,43 @@
+[package]
+name = "virtual-tcu"
+version = "13.10.2"
+edition = "2021"
+
+[lib]
+name = "virtual_tcu"
+path = "src/lib.rs"
+
+[[bin]]
+name = "VirtualTCU"
+path = "src/main.rs"
+
+[[bin]]
+name = "tcu-replay"
+path = "src/bin/replay.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.8", features = ["ws"] }
+tower-http = { version = "0.6", features = ["fs"] }
+flate2 = "1"
+chrono = { version = "0.4", features = ["clock"] }
+clap = { version = "4", features = ["derive"] }
+glob = "0.3"
+libloading = "0.8"
+socket2 = "0.6"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Console",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }

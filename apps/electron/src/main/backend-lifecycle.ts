@@ -50,6 +50,20 @@ function resolveBackendCommand(): { cmd: string; args: string[]; cwd: string } {
     }
   }
 
+  if (process.env.TCU_BACKEND !== 'python') {
+    const repoRoot = join(__dirname, '..', '..', '..', '..')
+    const releaseExe = join(repoRoot, 'backend-rs', 'target', 'release', 'VirtualTCU.exe')
+    const debugExe = join(repoRoot, 'backend-rs', 'target', 'debug', 'VirtualTCU.exe')
+    const rustExe = existsSync(releaseExe) ? releaseExe : debugExe
+    if (existsSync(rustExe)) {
+      return {
+        cmd: rustExe,
+        args: ['--backend-only'],
+        cwd: repoRoot,
+      }
+    }
+  }
+
   return {
     cmd: 'python',
     args: ['-m', 'virtual_tcu', '--backend-only'],
