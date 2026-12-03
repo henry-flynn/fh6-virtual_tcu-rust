@@ -95,6 +95,11 @@ makensis /V3 packaging\Virtual_TCU_Rust.nsi
 - 牵引力交叉升档算法作者：[qq00qq00](https://github.com/qq00qq00)
 - 变速箱类型自动检测 & 降档补油更新作者：[DistantSK](https://github.com/DistantSK)
 - Rust 改写工程作者：[henry-flynn](https://github.com/henry-flynn)
-- 前/后端架构设计、代码实现、内存与交互优化由 **Google Antigravity** 协助完成。
+- 前/后端架构设计、代码实现、内存与交互优化由 **Google Antigravity** 完成。
 
 本项目遵循 [GNU AGPL-3.0](LICENSE) 开源许可证发布。
+
+本工具完全基于遥测数据，不读取、不修改、不注入任何游戏进程内存。
+本项目代码完全由 Google Antigravity 构建，本人一行代码也没写，如果给你 OS 干炸了或者游戏封号了请详询 Google。
+本人职业不是开发，不会经常维护 github 项目，所以如果您有 PR 的需求，请自行 fork 之后发布，感谢您对本项目感兴趣。
+本项目不得用于任何商业用途。
