@@ -1,9 +1,9 @@
 /// Contract for injecting shift commands into the game.
 pub trait OutputInterface: Send + Sync {
-    /// Human-readable label for the upshift action (e.g. "e" or "B13").
+    /// Human-readable label for the upshift action (e.g. "e").
     fn key_up(&self) -> String;
 
-    /// Human-readable label for the downshift action (e.g. "q" or "B14").
+    /// Human-readable label for the downshift action (e.g. "q").
     fn key_down(&self) -> String;
 
     /// Return true if `key` was injected by this output within the self-press window.
@@ -28,7 +28,7 @@ pub trait OutputInterface: Send + Sync {
 
     fn end_relearn_blip(&self) {}
 
-    /// Backend name reported in WebSocket `init.effective_output_mode` ("keyboard" or "vjoy").
+    /// Backend output mode identifier (e.g. "keyboard").
     fn effective_mode_name(&self) -> &'static str {
         "keyboard"
     }

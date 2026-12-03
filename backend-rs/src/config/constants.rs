@@ -40,7 +40,7 @@ impl Cfg {
     pub const LOG_FILE_PREFIX: &'static str = "tcu_replay";
 }
 
-/// All 75 configuration keys with exact default values and types matching Python `DEFAULTS`.
+/// All 69 configuration keys with exact default values and types.
 pub fn defaults_map() -> Map<String, Value> {
     let mut m = Map::new();
     let ints: [(&str, i64); 32] = [
@@ -81,7 +81,7 @@ pub fn defaults_map() -> Map<String, Value> {
         m.insert(k.to_string(), Value::from(v));
     }
 
-    let bools: [(&str, bool); 24] = [
+    let bools: [(&str, bool); 23] = [
         ("feat_cornering_lock", true),
         ("feat_launch_control", true),
         ("feat_brake_curve", true),
@@ -100,29 +100,24 @@ pub fn defaults_map() -> Map<String, Value> {
         ("feat_transient_lock", true),
         ("feat_drive_style", true),
         ("feat_fusion_logger", false),
-        ("vjoy_direct_shift", true),
-        ("vjoy_use_clutch", false),
         ("feat_clutch_assist", false),
         ("feat_relearn_blip", true),
         ("feat_rev_blip", false),
+        ("web_enabled", false),
         ("udp_hub_enabled", false),
     ];
     for (k, v) in bools {
         m.insert(k.to_string(), Value::from(v));
     }
 
-    let strings: [(&str, &str); 18] = [
+    let strings: [(&str, &str); 14] = [
         ("log_output_format", "bin.gz"),
         ("hotkey_cycle_mode", "f9"),
         ("hotkey_snapshot", "f8"),
         ("hotkey_crossover_relearn", "f7"),
         ("hotkey_toggle_clutch", "f10"),
-        ("vjoy_shift_key_up", "B13"),
-        ("vjoy_shift_key_down", "B14"),
-        ("vjoy_clutch_key", "B12"),
         ("shift_key_up", "e"),
         ("shift_key_down", "q"),
-        ("output_mode", "keyboard"),
         ("clutch_key", "shift"),
         ("throttle_key", "w"),
         ("blip_key", "w"),
@@ -131,7 +126,6 @@ pub fn defaults_map() -> Map<String, Value> {
         ("udp_hub_targets", ""),
         ("hud_template", "classic"),
     ];
-    // Deduplicated insertion (18 unique + ensure exact 19 below)
     for (k, v) in strings {
         m.insert(k.to_string(), Value::from(v));
     }

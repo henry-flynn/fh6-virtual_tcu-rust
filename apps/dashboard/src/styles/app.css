@@ -15,7 +15,8 @@
   html,
   body,
   #app {
-    @apply bg-tcu-bg-0 text-tcu-txt selection:bg-accent/30 h-full min-h-screen overflow-x-hidden font-sans antialiased;
+    @apply bg-tcu-bg-0 text-tcu-txt selection:bg-accent/30 h-full w-full overflow-hidden font-sans antialiased;
+    margin: 0;
     font-family: var(--font-sans);
   }
 
@@ -23,8 +24,8 @@
     font-family: var(--font-mono);
   }
 
-  #app {
-    @apply grid min-h-screen grid-rows-[auto_1fr_auto];
+  .dashboard-viewport-shell {
+    @apply bg-tcu-bg-0 grid grid-rows-[auto_1fr_auto] overflow-hidden;
   }
 
   kbd {

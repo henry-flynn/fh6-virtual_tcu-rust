@@ -12,6 +12,7 @@
   const {
     isFullUi,
     mainGridClass,
+    viewportStyle,
     mode,
     connected,
     live,
@@ -44,45 +45,47 @@
 
 <template>
   <TcuConfigProvider dark>
-    <AppHeader :mode="mode" :connected="connected" :live="live" />
-    <main :class="mainGridClass">
-      <ModeSidebar
-        :mode="mode"
-        :shift-count="shiftCount"
-        :packets-total="packetsTotal"
-        :telemetry="telemetry"
-        :interactive="isFullUi"
-        @set-mode="onSetMode"
-      />
-      <DashboardPanel :live="live" :telemetry="telemetry" />
-      <SettingsPanel
-        v-if="isFullUi"
-        :config="config"
-        :telemetry="telemetry"
-        :session-stats="sessionStats"
-        :shift-history="shiftHistory"
-        :watchdog-stuck="watchdogStuck"
-        :log-status="logStatus"
-        :system-logs="systemLogs"
-        :telemetry-logs="telemetryLogs"
-        @set-config="onSetConfig"
-        @save-network-and-restart="onSaveNetworkAndRestart"
-        @reset-config="onResetConfig"
-        @restart-backend="onRestartBackend"
-        @log-start="onLogStart"
-        @log-stop="onLogStop"
-        @trigger-fusion-snapshot="onTriggerFusionSnapshot"
-        @export-profile="onExportProfile"
-        @open-import="onOpenImport"
-      />
-      <StatsHistoryPanel
-        v-else
-        :telemetry="telemetry"
-        :session-stats="sessionStats"
-        :shift-history="shiftHistory"
-      />
-    </main>
-    <AppFooter :view-only="!isFullUi" />
+    <div class="dashboard-viewport-shell" :style="viewportStyle">
+      <AppHeader :mode="mode" :connected="connected" :live="live" />
+      <main :class="mainGridClass">
+        <ModeSidebar
+          :mode="mode"
+          :shift-count="shiftCount"
+          :packets-total="packetsTotal"
+          :telemetry="telemetry"
+          :interactive="isFullUi"
+          @set-mode="onSetMode"
+        />
+        <DashboardPanel :live="live" :telemetry="telemetry" />
+        <SettingsPanel
+          v-if="isFullUi"
+          :config="config"
+          :telemetry="telemetry"
+          :session-stats="sessionStats"
+          :shift-history="shiftHistory"
+          :watchdog-stuck="watchdogStuck"
+          :log-status="logStatus"
+          :system-logs="systemLogs"
+          :telemetry-logs="telemetryLogs"
+          @set-config="onSetConfig"
+          @save-network-and-restart="onSaveNetworkAndRestart"
+          @reset-config="onResetConfig"
+          @restart-backend="onRestartBackend"
+          @log-start="onLogStart"
+          @log-stop="onLogStop"
+          @trigger-fusion-snapshot="onTriggerFusionSnapshot"
+          @export-profile="onExportProfile"
+          @open-import="onOpenImport"
+        />
+        <StatsHistoryPanel
+          v-else
+          :telemetry="telemetry"
+          :session-stats="sessionStats"
+          :shift-history="shiftHistory"
+        />
+      </main>
+      <AppFooter :view-only="!isFullUi" />
+    </div>
     <ProfileModal
       v-if="isFullUi"
       :open="modal.open"

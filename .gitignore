@@ -1,70 +1,29 @@
-# ── Python ─────────────────────────────────────────────────────────────
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-.venv/
-venv/
-env/
-ENV/
-*.egg-info/
-.eggs/
-*.egg
-pip-wheel-metadata/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-htmlcov/
-*.cover
+# Rust build artifacts
+target/
+desktop-rs/target/
+backend-rs/target/
 
-# ── Node / Web UI ──────────────────────────────────────────────────────
-web-ui/node_modules/
-web-ui/dist/
-web-ui/.vite/
-web-ui/*.local
+# Node / Web UI build artifacts
+node_modules/
+web-dist/
+.vite/
+*.local
 
-# Built dashboard (run: cd web-ui && npm run build)
-virtual_tcu/web/dist/
-
-# ── Runtime / user data (auto-created on first run) ────────────────────
+# Runtime / user data
 tcu_config.json
 tcu_profiles.json
-.tcu_last_run
+hud_window.json
 logs/
 *.log
+*.corrupt
 
-# ── PyInstaller / release packaging (future) ───────────────────────────
-/build/
-/dist/
-/release-staging/
-/_internal/
-/VirtualTCU.exe
-*.spec.bak
-
-# ── Electron shell ─────────────────────────────────────────────────────
-electron/node_modules/
-electron/out/
-electron/release/
-
-# ── IDE & OS ───────────────────────────────────────────────────────────
-#.vscode/
-.idea/
-*.swp
-*.swo
-*~
+# Env & OS / IDE files
+.env
+.env.*
+!.env.example
 .DS_Store
 Thumbs.db
 Desktop.ini
 ehthumbs.db
-
-# ── Env & secrets ──────────────────────────────────────────────────────
-.env
-.env.*
-!.env.example
-
-node_modules
-
-.claude/*.local.json
-.reasonix/
+.idea/
+.vscode/

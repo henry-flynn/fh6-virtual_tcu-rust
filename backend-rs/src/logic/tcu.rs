@@ -337,7 +337,6 @@ impl TCULogic {
 
     pub fn clutch_assist_enabled(&self) -> bool {
         self.config.get_bool("feat_clutch_assist", false)
-            || self.config.get_bool("vjoy_use_clutch", false)
     }
 
     pub fn mode(&self) -> Mode {

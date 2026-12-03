@@ -12,9 +12,7 @@ use tempfile::TempDir;
 
 use virtual_tcu::clock::MockClock;
 use virtual_tcu::config::ConfigStore;
-use virtual_tcu::input::{
-    key_name_to_vk, KeyInjector, KeyboardOutput, OutputInterface, VJoyBackend, VJoyOutput,
-};
+use virtual_tcu::input::{key_name_to_vk, KeyInjector, KeyboardOutput, OutputInterface};
 use virtual_tcu::integrations::DiscordRpc;
 use virtual_tcu::telemetry::log_capture::LogCapture;
 use virtual_tcu::telemetry::log_converter::convert_replay;
@@ -364,52 +362,8 @@ impl KeyInjector for MockKeyInjector {
     }
 }
 
-#[derive(Default)]
-struct MockVJoyDevice {
-    calls: Mutex<Vec<String>>,
-}
-
-impl MockVJoyDevice {
-    fn snapshot(&self) -> Vec<String> {
-        self.calls.lock().unwrap().clone()
-    }
-
-    fn clear(&self) {
-        self.calls.lock().unwrap().clear();
-    }
-}
-
-impl VJoyBackend for MockVJoyDevice {
-    fn reset(&self) -> Result<(), String> {
-        self.calls.lock().unwrap().push("reset".into());
-        Ok(())
-    }
-
-    fn reset_buttons(&self) -> Result<(), String> {
-        self.calls.lock().unwrap().push("reset_buttons".into());
-        Ok(())
-    }
-
-    fn set_button(&self, button_id: u32, pressed: bool) -> Result<(), String> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push(format!("btn({button_id},{pressed})"));
-        Ok(())
-    }
-
-    fn update(&self) -> Result<(), String> {
-        self.calls.lock().unwrap().push("update".into());
-        Ok(())
-    }
-
-    fn relinquish(&self) {
-        self.calls.lock().unwrap().push("relinquish".into());
-    }
-}
-
 #[test]
-fn test_keyboard_and_vjoy_outputs_and_vk_mapping() {
+fn test_keyboard_output_and_vk_mapping() {
     assert_eq!(key_name_to_vk("e"), Some((0x45, false)));
     assert_eq!(key_name_to_vk("f9"), Some((0x78, false)));
     assert_eq!(key_name_to_vk("shift"), Some((0xA0, false)));
@@ -482,52 +436,6 @@ fn test_keyboard_and_vjoy_outputs_and_vk_mapping() {
         ]
     );
     kb.shutdown();
-
-    // VJoyOutput tests
-    let mock_vj = Arc::new(MockVJoyDevice::default());
-    let mock_vj_inj = Arc::new(MockKeyInjector::default());
-    let vj = VJoyOutput::with_backends(Arc::clone(&cfg), mock_vj.clone(), mock_vj_inj.clone());
-    assert_eq!(vj.effective_mode_name(), "vjoy");
-    assert!(!vj.is_self_press("B13"));
-    mock_vj.clear();
-
-    // Direct shift to reverse (gear 0 -> B11)
-    vj.shift_to(1, 0);
-    thread::sleep(Duration::from_millis(100));
-    assert_eq!(
-        mock_vj.snapshot(),
-        vec!["reset_buttons", "btn(11,true)"]
-    );
-    mock_vj.clear();
-
-    // Sequential SMG with clutch
-    cfg.set("vjoy_direct_shift", json!(false));
-    cfg.set("vjoy_use_clutch", json!(true));
-    vj.shift_to(2, 3);
-    thread::sleep(Duration::from_millis(120));
-    assert_eq!(
-        mock_vj.snapshot(),
-        vec![
-            "btn(12,true)",
-            "btn(13,true)",
-            "btn(12,false)",
-            "btn(13,false)",
-        ]
-    );
-    mock_vj.clear();
-
-    // Hybrid F7 relearn blip in vJoy mode
-    vj.begin_relearn_blip("w", "shift");
-    vj.end_relearn_blip();
-    assert_eq!(
-        mock_vj.snapshot(),
-        vec!["btn(12,true)", "btn(12,false)"]
-    );
-    assert_eq!(
-        mock_vj_inj.snapshot(),
-        vec![("down".into(), "w".into()), ("up".into(), "w".into())]
-    );
-    vj.shutdown();
 
     // DiscordRpc no-op when DISCORD_CLIENT_ID is empty
     let rpc = DiscordRpc::new();

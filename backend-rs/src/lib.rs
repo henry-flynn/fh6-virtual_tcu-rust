@@ -1,4 +1,4 @@
-pub const VERSION: &str = "13.10.2";
+pub const VERSION: &str = "1.0.0";
 
 #[macro_export]
 macro_rules! tcu_log {

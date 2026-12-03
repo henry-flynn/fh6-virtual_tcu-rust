@@ -17,7 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
-/// Abstraction over OS key press/release so KeyboardOutput/VJoyOutput can be tested offline.
+/// Abstraction over OS key press/release so KeyboardOutput can be tested offline.
 pub trait KeyInjector: Send + Sync {
     fn press(&self, key: &str) -> Result<(), String>;
     fn release(&self, key: &str) -> Result<(), String>;

@@ -1,8 +1,0 @@
-{
-  "recommendations": [
-    "charliermarsh.ruff",
-    "dbaeumer.vscode-eslint",
-    "esbenp.prettier-vscode",
-    "vue.volar"
-  ]
-}

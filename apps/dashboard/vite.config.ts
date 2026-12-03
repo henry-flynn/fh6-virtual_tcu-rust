@@ -23,7 +23,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: '../../virtual_tcu/web/dist',
+    outDir: '../../web-dist',
     emptyOutDir: true,
   },
   server: {

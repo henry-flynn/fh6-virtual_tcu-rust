@@ -20,7 +20,7 @@ fn is_cargo_target_exe(exe: &Path) -> bool {
     let mut prev_is_target = false;
     for comp in exe.components() {
         let s = comp.as_os_str().to_string_lossy();
-        if prev_is_target && (s == "debug" || s == "release" || s == "deps" || s == "x86_64-pc-windows-msvc") {
+        if prev_is_target && (s == "debug" || s == "deps" || s == "x86_64-pc-windows-msvc") {
             return true;
         }
         prev_is_target = s == "target";
@@ -46,11 +46,11 @@ pub fn bundle_root() -> PathBuf {
         return install_dir();
     }
     if let Ok(cwd) = std::env::current_dir() {
-        if cwd.join("virtual_tcu").join("web").join("dist").is_dir() {
+        if cwd.join("web-dist").is_dir() {
             return cwd;
         }
         if let Some(parent) = cwd.parent() {
-            if parent.join("virtual_tcu").join("web").join("dist").is_dir() {
+            if parent.join("web-dist").is_dir() {
                 return parent.to_path_buf();
             }
         }
@@ -64,15 +64,15 @@ pub fn bundle_root() -> PathBuf {
 
 fn appdata_dir() -> PathBuf {
     if let Some(appdata) = std::env::var_os("APPDATA") {
-        return PathBuf::from(appdata).join("VirtualTCU");
+        return PathBuf::from(appdata).join("Virtual_TCU_Rust");
     }
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
         return PathBuf::from(home)
             .join("AppData")
             .join("Roaming")
-            .join("VirtualTCU");
+            .join("Virtual_TCU_Rust");
     }
-    PathBuf::from(".").join("VirtualTCU")
+    PathBuf::from(".").join("Virtual_TCU_Rust")
 }
 
 /// Copy `tcu_config.json` and `tcu_profiles.json` from `legacy_dir` into `data_dir` if missing.
@@ -94,7 +94,7 @@ pub fn migrate_legacy_files(legacy_dir: &Path, data_dir: &Path) {
     }
 }
 
-/// Stable writable data directory (`%APPDATA%/VirtualTCU` when packaged, `cwd` in dev).
+/// Stable writable data directory (`%APPDATA%/Virtual_TCU_Rust` when packaged, `cwd` in dev).
 pub fn user_data_dir() -> PathBuf {
     if let Some(override_dir) = std::env::var_os("TCU_DATA_DIR") {
         let p = PathBuf::from(override_dir);
@@ -116,15 +116,15 @@ pub fn user_data_dir() -> PathBuf {
 /// Directory containing compiled dashboard static assets (`index.html` and `assets/`).
 pub fn web_dist_dir() -> PathBuf {
     let root = bundle_root();
-    let py_layout = root.join("virtual_tcu").join("web").join("dist");
-    if py_layout.is_dir() {
-        return py_layout;
+    let dist_layout = root.join("web-dist");
+    if dist_layout.is_dir() {
+        return dist_layout;
     }
     let direct_layout = root.join("web").join("dist");
     if direct_layout.is_dir() {
         return direct_layout;
     }
-    py_layout
+    dist_layout
 }
 
 pub fn config_file() -> PathBuf {
@@ -139,10 +139,6 @@ pub fn log_dir() -> PathBuf {
     let d = user_data_dir().join("logs");
     let _ = fs::create_dir_all(&d);
     d
-}
-
-pub fn last_run_marker() -> PathBuf {
-    user_data_dir().join(".tcu_last_run")
 }
 
 pub fn crash_log_path() -> PathBuf {
@@ -163,4 +159,15 @@ pub fn atomic_write_str(path: &Path, content: &str) -> io::Result<()> {
     let temp_path = path.with_file_name(file_name);
     fs::write(&temp_path, content.as_bytes())?;
     fs::rename(&temp_path, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::appdata_dir;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn appdata_dir_uses_isolated_rust_folder() {
+        assert_eq!(appdata_dir().file_name(), Some(OsStr::new("Virtual_TCU_Rust")));
+    }
 }

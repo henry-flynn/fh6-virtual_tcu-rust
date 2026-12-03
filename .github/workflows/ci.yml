@@ -1,6 +1,9 @@
 name: CI
 
 on:
+  push:
+    branches:
+      - main
   pull_request:
     branches:
       - main
@@ -9,11 +12,11 @@ permissions:
   contents: read
 
 jobs:
-  quality:
-    runs-on: ubuntu-latest
+  build-and-test:
+    runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -21,35 +24,34 @@ jobs:
           version: 10.33.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: pnpm
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Install Web UI dependencies
+        run: pnpm install --no-frozen-lockfile
 
-      - name: Typecheck
+      - name: Typecheck Web UI
         run: pnpm typecheck
 
-      - name: Lint (ESLint)
-        run: pnpm exec eslint .
-
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-
-      - name: Install Python deps + Ruff
-        run: |
-          python -m pip install --upgrade pip
-          pip install ruff
-
-      - name: Lint (Ruff)
-        run: ruff check virtual_tcu virtual_tcu.py
-
-      - name: Build Dashboard
+      - name: Build Web Dashboard
         run: pnpm build:dashboard
 
-      - name: Build Electron
-        run: pnpm build:electron
+      - name: Setup Rust (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            backend-rs
+            desktop-rs
+
+      - name: Run backend tests
+        run: cargo test --manifest-path backend-rs/Cargo.toml
+
+      - name: Run desktop GUI tests
+        run: cargo test --manifest-path desktop-rs/Cargo.toml
+
+      - name: Build Release binary
+        run: cargo build --release --manifest-path desktop-rs/Cargo.toml

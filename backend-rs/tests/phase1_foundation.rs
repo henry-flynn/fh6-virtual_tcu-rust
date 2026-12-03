@@ -7,9 +7,6 @@ use tempfile::TempDir;
 
 use virtual_tcu::clock::MockClock;
 use virtual_tcu::config::constants::defaults_map;
-use virtual_tcu::config::web_bind::{
-    format_startup_urls, network_status, resolve_bind, valid_bind_host,
-};
 use virtual_tcu::config::ConfigStore;
 use virtual_tcu::core::{Mode, MODE_ORDER};
 use virtual_tcu::detectors::{AirtimeDetector, ReverseHoldDetector, ReverseHoldEvent, YawTransientDetector};
@@ -43,7 +40,7 @@ fn test_paths_legacy_migration() {
     fs::create_dir_all(&legacy).unwrap();
     fs::create_dir_all(&data).unwrap();
 
-    fs::write(legacy.join("tcu_config.json"), r#"{"web_port":8765}"#).unwrap();
+    fs::write(legacy.join("tcu_config.json"), r#"{"udp_port":5555}"#).unwrap();
     fs::write(legacy.join("tcu_profiles.json"), r#"{"version":1}"#).unwrap();
     // Existing target must NOT be overwritten
     fs::write(data.join("tcu_profiles.json"), r#"{"version":1,"existing":true}"#).unwrap();
@@ -73,11 +70,20 @@ fn test_config_defaults_migration_clamping_and_corrupt() {
     let tmp = TempDir::new().unwrap();
     let cfg_path = tmp.path().join("tcu_config.json");
 
-    // 1. Auto-creation with all 74 defaults
+    // 1. Auto-creation with all 69 defaults
     let store = ConfigStore::from_path(&cfg_path);
-    assert_eq!(defaults_map().len(), 74);
-    assert_eq!(store.data_snapshot().len(), 74);
+    assert_eq!(defaults_map().len(), 69);
+    assert_eq!(store.data_snapshot().len(), 69);
     assert!(cfg_path.is_file());
+    assert!(!store.get_bool("feat_clutch_assist", true));
+    assert!(!store.get_bool("web_enabled", true));
+    assert_eq!(store.get_str("web_host", ""), "127.0.0.1");
+    assert_eq!(store.get_i64("web_port", 0), 8765);
+    assert_eq!(store.set_web_bind("invalid_host", &json!(8765)), Err("invalid_host"));
+    assert_eq!(store.set_web_bind("0.0.0.0", &json!(8765)), Err("invalid_host"));
+    assert_eq!(store.set_web_bind("127.0.0.1", &json!(8888)), Ok(()));
+    assert_eq!(store.get_str("web_host", ""), "127.0.0.1");
+    assert_eq!(store.get_i64("web_port", 0), 8888);
 
     // 2. Clamping and casing rules in set()
     store.set("blip_ms", json!(999));
@@ -95,31 +101,22 @@ fn test_config_defaults_migration_clamping_and_corrupt() {
     store.set("current_mode", json!("race"));
     assert_eq!(store.get_str("current_mode", ""), "RACE");
 
-    // Network keys ignored by set()
-    store.set("web_port", json!(9999));
-    assert_eq!(store.get_i64("web_port", 0), 8765);
+    // udp_port ignored by set()
+    store.set("udp_port", json!(9999));
+    assert_eq!(store.get_i64("udp_port", 0), 5555);
 
-    // 3. set_network validation + clamping
-    assert_eq!(
-        store.set_network("bad-host", &json!(8765), &json!(5555)),
-        Err("invalid_host")
-    );
-    assert_eq!(
-        store.set_network("0.0.0.0", &json!("abc"), &json!(5555)),
-        Err("invalid_port")
-    );
-    assert_eq!(
-        store.set_network("0.0.0.0", &json!(80), &json!(70000)),
-        Ok(())
-    );
-    assert_eq!(store.get_i64("web_port", 0), 1024);
+    // 3. set_udp_port validation + clamping
+    assert_eq!(store.set_udp_port(&json!("abc")), Err("invalid_port"));
+    assert_eq!(store.set_udp_port(&json!(70000)), Ok(()));
     assert_eq!(store.get_i64("udp_port", 0), 65535);
+    assert_eq!(store.set_udp_port(&json!(0)), Ok(()));
+    assert_eq!(store.get_i64("udp_port", 0), 1);
 
     // 4. DYNAMIC -> COMFORT migration on load()
     let mig_path = tmp.path().join("mig.json");
     fs::write(
         &mig_path,
-        r#"{"current_mode":"DYNAMIC","web_host":"127.0.0.1","web_port":8765,"udp_port":5555}"#,
+        r#"{"current_mode":"DYNAMIC","udp_port":5555}"#,
     )
     .unwrap();
     let mig_store = ConfigStore::from_path(&mig_path);
@@ -131,23 +128,6 @@ fn test_config_defaults_migration_clamping_and_corrupt() {
     let bad_store = ConfigStore::from_path(&bad_path);
     assert!(tmp.path().join("bad.json.corrupt").is_file());
     assert_eq!(bad_store.get_str("current_mode", ""), "COMFORT");
-}
-
-#[test]
-fn test_web_bind_helpers() {
-    assert!(valid_bind_host("0.0.0.0"));
-    assert!(valid_bind_host("127.0.0.1"));
-    assert!(valid_bind_host("192.168.1.50"));
-    assert!(!valid_bind_host("::1"));
-    assert!(!valid_bind_host("999.0.0.1"));
-
-    let tmp = TempDir::new().unwrap();
-    let cfg = ConfigStore::from_path(tmp.path().join("cfg.json"));
-    assert_eq!(resolve_bind(&cfg), ("127.0.0.1".to_string(), 8765));
-    let urls = format_startup_urls(&cfg);
-    assert_eq!(urls, vec!["http://127.0.0.1:8765"]);
-    let ns = network_status(&cfg);
-    assert_eq!(ns["udp_port"], json!(5555));
 }
 
 #[test]

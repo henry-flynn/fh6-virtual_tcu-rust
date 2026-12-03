@@ -1,25 +1,17 @@
-use std::fs::OpenOptions;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
-use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
-use tokio::sync::watch;
 
 use crate::bootstrap;
 use crate::config::constants::Cfg;
-use crate::config::web_bind::{format_startup_urls, web_urls};
 use crate::config::ConfigStore;
-use crate::input::{GlobalKeyboardHook, KeyboardOutput, OutputInterface, VJoyOutput};
+use crate::input::{GlobalKeyboardHook, KeyboardOutput, OutputInterface};
 use crate::logic::TCULogic;
-use crate::paths;
 use crate::storage::ProfileStore;
 use crate::telemetry::{TelemetryLogger, TelemetryReceiver};
-use crate::web::WebServer;
+use crate::web::WebServerRunner;
 use crate::VERSION;
 
 pub const BACKEND_READY_MARKER: &str = "[backend-ready]";
@@ -32,13 +24,12 @@ pub fn is_shutdown_command(raw: &[u8]) -> bool {
 }
 
 pub fn clutch_assist_enabled(config: &ConfigStore) -> bool {
-    config.get_bool("feat_clutch_assist", false) || config.get_bool("vjoy_use_clutch", false)
+    config.get_bool("feat_clutch_assist", false)
 }
 
 pub fn toggle_clutch_assist(config: &ConfigStore) -> bool {
     let enabled = !clutch_assist_enabled(config);
     config.set("feat_clutch_assist", json!(enabled));
-    config.set("vjoy_use_clutch", json!(enabled));
     enabled
 }
 
@@ -93,10 +84,6 @@ fn banner() {
     tcu_log!("{}", "=".repeat(66));
 }
 
-fn open_browser(url: &str) {
-    let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
-}
-
 pub fn run_app(backend_only: bool, data_dir: Option<PathBuf>) -> i32 {
     bootstrap::configure_stdio_utf8();
     if let Some(dir) = data_dir {
@@ -113,25 +100,7 @@ pub fn run_app(backend_only: bool, data_dir: Option<PathBuf>) -> i32 {
     let config = Arc::new(ConfigStore::new(None));
     let profiles = ProfileStore::new(None);
     let logger = Arc::new(TelemetryLogger::new());
-    let output_mode = config.get_str("output_mode", "keyboard");
-
-    let kb: Arc<dyn OutputInterface> = if output_mode == "vjoy" {
-        match VJoyOutput::new(Arc::clone(&config)) {
-            Ok(vj) => Arc::new(vj),
-            Err(e) => {
-                tcu_log!("{}", "-".repeat(66));
-                tcu_log!("  [!!] VJOY MODE UNAVAILABLE");
-                tcu_log!("  {e}");
-                tcu_log!("  The vJoy driver is not installed.");
-                tcu_log!("  After installing and rebooting, vJoy mode will activate");
-                tcu_log!("  automatically (output_mode is already set to 'vjoy').");
-                tcu_log!("{}", "-".repeat(66));
-                Arc::new(KeyboardOutput::new(Arc::clone(&config)))
-            }
-        }
-    } else {
-        Arc::new(KeyboardOutput::new(Arc::clone(&config)))
-    };
+    let kb: Arc<dyn OutputInterface> = Arc::new(KeyboardOutput::new(Arc::clone(&config)));
 
     let hook = Arc::new(GlobalKeyboardHook::new());
     let tcu = Arc::new(TCULogic::new(
@@ -161,134 +130,50 @@ pub fn run_app(backend_only: bool, data_dir: Option<PathBuf>) -> i32 {
         );
     }
 
-    let rt = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(r) => r,
-        Err(e) => {
-            receiver.stop();
-            tcu.shutdown();
-            kb.shutdown();
-            logger.stop(false);
-            hook.shutdown();
-            bootstrap::report_fatal(&format!("Failed to start async runtime: {e}"), !backend_only);
-        }
-    };
-
-    let restart_requested = Arc::new(AtomicBool::new(false));
-    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
-
-    rt.block_on(async {
-        let restart_flag = Arc::clone(&restart_requested);
-        let restart_tx = shutdown_tx.clone();
-        let ui_mode = if backend_only { "view_only" } else { "full" };
-        let server = WebServer::new(
+    let web_runner = if config.get_bool("web_enabled", false) {
+        match WebServerRunner::start(
             Arc::clone(&receiver),
             Arc::clone(&tcu),
             Arc::clone(&config),
             Arc::clone(&logger),
-            ui_mode,
-            Some(Arc::new(move || {
-                restart_flag.store(true, Ordering::Release);
-                let _ = restart_tx.send(true);
-            })),
-        );
-
-        if let Err(e) = server.start().await {
-            tcu_log!("[ERROR] {e}");
-            return;
+        ) {
+            Ok(runner) => Some(runner),
+            Err(err) => {
+                tcu_log!("[ERROR] {err}");
+                None
+            }
         }
+    } else {
+        None
+    };
 
-        let urls = format_startup_urls(&config);
-        if urls.len() > 1 {
-            tcu_log!("  [OK] Web UI at {}, {}", urls[0], urls[1]);
-        } else {
-            tcu_log!("  [OK] Web UI at {}", urls[0]);
-        }
+    if backend_only {
+        println!("{BACKEND_READY_MARKER}");
+        let _ = io::stdout().flush();
+    }
 
-        let local_url = web_urls(&config)
-            .get("local")
-            .and_then(|v| v.as_str())
-            .unwrap_or("http://127.0.0.1:8765")
-            .to_string();
-
-        tokio::time::sleep(Duration::from_millis(500)).await;
-
-        if backend_only {
-            let stdin_tx = shutdown_tx.clone();
-            let _ = thread::Builder::new()
-                .name("Parent_Watcher".to_string())
-                .spawn(move || {
-                    let stdin = io::stdin();
-                    let mut reader = stdin.lock();
-                    let mut buf = Vec::new();
-                    loop {
-                        buf.clear();
-                        match reader.read_until(b'\n', &mut buf) {
-                            Ok(0) => {
-                                let _ = stdin_tx.send(true);
-                                break;
-                            }
-                            Ok(_) => {
-                                if is_shutdown_command(&buf) {
-                                    let _ = stdin_tx.send(true);
-                                    break;
-                                }
-                            }
-                            Err(_) => {
-                                let _ = stdin_tx.send(true);
-                                break;
-                            }
-                        }
-                    }
-                });
-            println!("{BACKEND_READY_MARKER}");
-            let _ = io::stdout().flush();
-        } else {
-            let marker = paths::last_run_marker();
-            let mut should_open = true;
-            if let Ok(meta) = marker.metadata() {
-                if let Ok(modified) = meta.modified() {
-                    if let Ok(elapsed) = SystemTime::now().duration_since(modified) {
-                        if elapsed.as_secs_f64() < 30.0 {
-                            should_open = false;
-                        }
-                    }
+    let stdin = io::stdin();
+    let mut reader = stdin.lock();
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                if is_shutdown_command(&buf) {
+                    break;
                 }
             }
-            if should_open {
-                open_browser(&local_url);
-            }
-            if let Ok(f) = OpenOptions::new().create(true).write(true).open(&marker) {
-                let _ = f.set_modified(SystemTime::now());
-            } else {
-                let _ = UNIX_EPOCH;
-            }
         }
+    }
 
-        tokio::select! {
-            _ = shutdown_rx.wait_for(|&stopped| stopped) => {}
-            _ = tokio::signal::ctrl_c() => {
-                println!("\n  Shutting down...");
-            }
-        }
-
-        server.stop().await;
-    });
-
+    if let Some(runner) = web_runner {
+        runner.stop();
+    }
     receiver.stop();
     tcu.shutdown();
     kb.shutdown();
     logger.stop(false);
     hook.shutdown();
-    rt.shutdown_timeout(Duration::from_millis(500));
-
-    if restart_requested.load(Ordering::Acquire) {
-        if let Err(e) = bootstrap::spawn_self_restart() {
-            tcu_log!("[ERROR] Restart spawn failed: {e}");
-            return 1;
-        }
-    }
     0
 }

@@ -5,7 +5,7 @@ use clap::Parser;
 #[derive(Debug, Parser)]
 #[command(name = "virtual_tcu", about = "Virtual TCU for Forza Horizon 6")]
 struct Cli {
-    /// Run as a headless backend (no auto-open browser); used by the Electron shell.
+    /// Run as a headless backend emitting `[backend-ready]` and listening on stdin for `shutdown`.
     #[arg(long)]
     backend_only: bool,
 

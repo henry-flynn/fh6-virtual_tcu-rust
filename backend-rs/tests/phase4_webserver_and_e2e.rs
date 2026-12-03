@@ -150,7 +150,6 @@ async fn test_websocket_protocol_commands_broadcast_and_rebind() {
     assert!(!clutch_assist_enabled(&cfg));
     assert!(toggle_clutch_assist(&cfg));
     assert!(cfg.get_bool("feat_clutch_assist", false));
-    assert!(cfg.get_bool("vjoy_use_clutch", false));
     assert!(!toggle_clutch_assist(&cfg));
 
     let prof = ProfileStore::from_path(tmp.path().join("prof.json"));
@@ -344,6 +343,7 @@ fn assert_backend_exits_on_stdin(payload: &[u8]) {
     fs::write(
         tmp.path().join("tcu_config.json"),
         serde_json::to_string_pretty(&json!({
+            "web_enabled": true,
             "web_host": "127.0.0.1",
             "web_port": tcp_port,
             "udp_port": udp_port,
@@ -447,4 +447,70 @@ fn assert_backend_exits_on_stdin(payload: &[u8]) {
 fn test_backend_only_exits_on_stdin_shutdown_without_closing_pipe() {
     assert_backend_exits_on_stdin(b"\xef\xbb\xbfshutdown\r\n");
     assert_backend_exits_on_stdin(b"shutdown\n");
+}
+
+#[test]
+fn test_web_server_runner_serves_embedded_assets_and_rebinds() {
+    use std::io::{Read, Write};
+    use std::net::{TcpStream as StdTcpStream, UdpSocket};
+    use virtual_tcu::web::WebServerRunner;
+
+    let tmp = TempDir::new().unwrap();
+    let cfg = Arc::new(ConfigStore::from_path(tmp.path().join("cfg.json")));
+    let p1 = free_tcp_port().max(1024);
+    let p2 = free_tcp_port().max(1024);
+    let udp_port = {
+        let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        sock.local_addr().unwrap().port()
+    };
+    cfg.set_network("127.0.0.1", &json!(p1), &json!(udp_port))
+        .unwrap();
+
+    let prof = ProfileStore::from_path(tmp.path().join("prof.json"));
+    let logger = Arc::new(TelemetryLogger::with_log_dir(tmp.path().to_path_buf()));
+    let tcu = Arc::new(TCULogic::new(
+        Arc::new(DummyOut),
+        prof,
+        Arc::clone(&cfg),
+        Arc::clone(&logger),
+        None,
+    ));
+    let recv = Arc::new(TelemetryReceiver::new(
+        Arc::clone(&logger),
+        Arc::clone(&cfg),
+        None,
+    ));
+
+    let mut runner = WebServerRunner::start(recv, tcu, Arc::clone(&cfg), logger).unwrap();
+    assert_eq!(runner.bound_addr(), ("127.0.0.1", p1));
+
+    let mut s1 = StdTcpStream::connect(("127.0.0.1", p1)).unwrap();
+    s1.write_all(format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{p1}\r\nConnection: close\r\n\r\n").as_bytes())
+        .unwrap();
+    let mut resp1 = String::new();
+    s1.read_to_string(&mut resp1).unwrap();
+    assert!(resp1.contains("200 OK"));
+    assert!(resp1.contains("Virtual TCU"));
+    let js_path = resp1
+        .split('"')
+        .find(|s| s.starts_with("/assets/") && s.ends_with(".js"))
+        .expect("embedded index.html should reference /assets/*.js")
+        .to_string();
+
+    cfg.set_web_bind("127.0.0.1", &json!(p2)).unwrap();
+    let (h, p) = runner.rebind().unwrap();
+    assert_eq!((h.as_str(), p), ("127.0.0.1", p2));
+
+    let mut s2 = StdTcpStream::connect(("127.0.0.1", p2)).unwrap();
+    s2.write_all(
+        format!("GET {js_path} HTTP/1.1\r\nHost: 127.0.0.1:{p2}\r\nConnection: close\r\n\r\n")
+            .as_bytes(),
+    )
+    .unwrap();
+    let mut buf2 = [0u8; 128];
+    let n2 = s2.read(&mut buf2).unwrap();
+    let head2 = String::from_utf8_lossy(&buf2[..n2]);
+    assert!(head2.contains("200 OK"));
+
+    runner.stop();
 }

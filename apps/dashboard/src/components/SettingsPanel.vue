@@ -582,9 +582,9 @@
                   <NText>{{ $t('extras.webHost') }}</NText>
                   <NInput
                     v-model:value="networkDraftHost"
-                    placeholder="0.0.0.0"
+                    placeholder="127.0.0.1"
                     maxlength="15"
-                    :allow-input="allowsNetworkBindHostInput"
+                    :allow-input="allowsNetworkBindHostInput" disabled
                     size="small"
                     style="width: 120px; font-family: ui-monospace, monospace"
                   />

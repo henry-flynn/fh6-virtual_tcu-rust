@@ -44,6 +44,10 @@ const NO_UI_HTML: &str = r#"<!DOCTYPE html>
 </html>
 "#;
 
+mod embedded_dist {
+    include!(concat!(env!("OUT_DIR"), "/embedded_web_dist.rs"));
+}
+
 type ClientMap = HashMap<u64, mpsc::UnboundedSender<String>>;
 
 struct ListenerHandle {
@@ -133,6 +137,10 @@ impl WebServer {
         p.is_dir().then_some(p)
     }
 
+    fn has_embedded_fallback(&self) -> bool {
+        self.custom_web_dist.is_none()
+    }
+
     pub async fn bound_addr(&self) -> (String, u16) {
         let g = self.listener.lock().await;
         (g.bind_host.clone(), g.bind_port)
@@ -145,6 +153,13 @@ impl WebServer {
             .with_state(Arc::clone(self));
         if let Some(assets) = self.dist_assets_dir() {
             router = router.nest_service("/assets", ServeDir::new(assets));
+        } else if self.has_embedded_fallback() {
+            for &(path, mime, bytes) in embedded_dist::EMBEDDED_ASSETS {
+                router = router.route(
+                    path,
+                    get(move || async move { (StatusCode::OK, [(header::CONTENT_TYPE, mime)], bytes) }),
+                );
+            }
         }
         router
     }
@@ -192,30 +207,20 @@ impl WebServer {
         }
     }
 
-    async fn bind_with_fallback(self: &Arc<Self>, host: &str, port: u16) -> Result<(String, u16), String> {
-        match self.start_site_on(host, port).await {
-            Ok(actual) => Ok((host.to_string(), actual)),
-            Err(e) => {
-                if host == "127.0.0.1" {
-                    return Err(e);
-                }
-                println!("  [!] {e}");
-                println!("  [.] Falling back to 127.0.0.1:{port}");
-                let actual = self.start_site_on("127.0.0.1", port).await?;
-                let _ = self.config.set_web_bind("127.0.0.1", &json!(actual));
-                println!("  [!] LAN access disabled - fix the issue above, then set 0.0.0.0 again");
-                Ok(("127.0.0.1".to_string(), actual))
-            }
-        }
+    async fn bind_with_fallback(self: &Arc<Self>, _host: &str, port: u16) -> Result<(String, u16), String> {
+        let actual = self.start_site_on("127.0.0.1", port).await?;
+        Ok(("127.0.0.1".to_string(), actual))
     }
 
     pub async fn start_on(self: &Arc<Self>, host: &str, port: u16) -> Result<(String, u16), String> {
         let (bound_host, bound_port) = self.bind_with_fallback(host, port).await?;
         let dist_dir = self.resolved_web_dist();
         if self.dist_index().is_some() {
-            println!("  [OK] Web UI (dist: {})", dist_dir.display());
+            crate::tcu_log!("  [OK] Web UI (dist: {})", dist_dir.display());
+        } else if self.has_embedded_fallback() {
+            crate::tcu_log!("  [OK] Web UI (embedded assets)");
         } else {
-            println!("  [!] Web UI assets missing ({})", dist_dir.display());
+            crate::tcu_log!("  [!] Web UI assets missing ({})", dist_dir.display());
         }
 
         self.install_runtime_hooks();
@@ -707,7 +712,7 @@ impl WebServer {
         }
 
         let new_udp = self.config.get_i64("udp_port", 5555).clamp(1, 65535) as u16;
-        if new_udp != old_udp && !self.recv.restart() {
+        if old_udp != 0 && new_udp != old_udp && !self.recv.restart() {
             let _ = self
                 .config
                 .set_network(&old_web.0, &json!(old_web.1), &json!(old_udp));
@@ -776,6 +781,16 @@ async fn broadcast_text_to(clients: &Arc<Mutex<ClientMap>>, text: &str) {
 async fn index_handler(State(srv): State<Arc<WebServer>>) -> Response {
     if let Some(dist) = srv.dist_index() {
         if let Ok(html) = tokio::fs::read_to_string(dist).await {
+            return (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                html,
+            )
+                .into_response();
+        }
+    }
+    if srv.has_embedded_fallback() {
+        if let Some(html) = embedded_dist::EMBEDDED_INDEX_HTML {
             return (
                 StatusCode::OK,
                 [(header::CONTENT_TYPE, "text/html; charset=utf-8")],

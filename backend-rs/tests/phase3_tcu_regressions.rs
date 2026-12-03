@@ -465,7 +465,6 @@ fn test_transmission_detection_and_f7_relearn() {
     // 1. Fast clutchless upshift -> sequential
     let h1 = TestHarness::new("RACE", true);
     h1.cfg.set("feat_clutch_assist", json!(true));
-    h1.cfg.set("vjoy_use_clutch", json!(true));
     h1.tcu.shift_to(2, 3);
     assert_eq!(h1.out.no_clutch(), vec![(2, 3)]);
     let mut td3 = make_td();

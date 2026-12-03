@@ -341,6 +341,14 @@ impl ConfigStore {
         self.write_locked(&guard);
     }
 
+    pub fn set_udp_port(&self, udp_port: &Value) -> Result<(), &'static str> {
+        let up = coerce_int(udp_port).ok_or("invalid_port")?.clamp(1, 65535);
+        let mut guard = self.data.write().expect("ConfigStore lock poisoned");
+        guard.insert("udp_port".into(), Value::from(up));
+        self.write_locked(&guard);
+        Ok(())
+    }
+
     pub fn set_network(&self, host: &str, web_port: &Value, udp_port: &Value) -> Result<(), &'static str> {
         let host = host.trim();
         if !valid_bind_host(host) {
